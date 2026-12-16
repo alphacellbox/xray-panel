@@ -33,6 +33,8 @@ Use **Project** to pick a board, or **+ New project → Create and open** to sta
 
 ## Integration contract
 
+The board and MCP expose `planned`, `inprogress` and `done`. Older clients may still send `running`. PostgreSQL keeps its original stored value so existing jobs and undo records continue to work.
+
 - Call `list_projects` for project IDs, names and the active flag. To keep a chat on one project even when someone switches the board, pass the numeric `projectId` explicitly. For example, call `create_job` with `{"projectId":2,"title":"Check formatting","plan":"Read the draft."}` after verifying that ID. Without a project ID the server uses the active project at request time. Proposals stay in their original project for approval.
 - `create_project` takes a name. Approve it in the current board and use get_request to read createdProjectId. Creation through MCP keeps the current board open. `list_ideas` reads a project’s ideas. `add_idea` proposes text without any job. Never create a job for an idea.
 - Other direct reads are list_jobs, get_selected_jobs and get_request. Request status is pending, approved or rejected. A successful create request receives a job ID upon approval.

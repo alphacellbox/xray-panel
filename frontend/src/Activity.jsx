@@ -14,7 +14,7 @@ function Snapshot({ data }) {
     {data.text && !data.kind && <p>{data.text}</p>}
     {data.id && <small>#{data.id} {data.currentTitle}</small>}
     {data.title && <strong>{data.title}</strong>}
-    {data.status && <div>Status · {data.status}</div>}
+    {data.status && <div>Status · {data.status==='running'?'inprogress':data.status}</div>}
     {data.plan && <p>{data.plan}</p>}
     {data.kind && <p>{data.kind} {data.blockerId && ' · blocker #'+data.blockerId} · {data.text}</p>}
     {data.ids && <Snapshot data={data.ids}/>}

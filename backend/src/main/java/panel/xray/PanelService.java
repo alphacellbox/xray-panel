@@ -121,9 +121,9 @@ public class PanelService {
                 if(op.equals("create_job")||args.has("plan")) a.put("plan",text(args,"plan"));
                 require(a.has("title")||a.has("plan"),"Supply a title or plan");
                 if(op.equals("create_job"))
-                    a.put("status",Job.Status.valueOf(args.path("status").asText("planned")).name());
+                    a.put("status",Job.Status.parse(args.path("status").asText("planned")).apiName());
             }
-            case "update_job_status" -> a.put("status",Job.Status.valueOf(text(args,"status")).name());
+            case "update_job_status" -> a.put("status",Job.Status.parse(text(args,"status")).apiName());
             case "delete_job" -> { }
             case "clear_selection" -> a.set("ids",json.valueToTree(selection.ids(project)));
             case "add_job_note" -> {
@@ -200,7 +200,7 @@ public class PanelService {
                 Job job=id==null?new Job(project):existing(id);
                 if(a.has("title"))job.setTitle(a.get("title").asText());
                 if(a.has("plan"))job.setPlan(a.get("plan").asText());
-                if(a.has("status"))job.setStatus(Job.Status.valueOf(a.get("status").asText()));
+                if(a.has("status"))job.setStatus(Job.Status.parse(a.get("status").asText()));
                 if(op.equals("add_job_note")){
                     var notes=(ArrayNode)parse(job.getNotes());
                     ObjectNode note=notes.addObject().put("id",String.valueOf(request))
@@ -259,7 +259,7 @@ public class PanelService {
                 db.update("""
                     insert into jobs(project_id,id,title,plan,status,created_at,updated_at,notes,selected,selected_at)
                     values (?,?,?,?,?,?::timestamptz,now(),?,?,case when ? then now() else null end)
-                    """,project,id,before.get("title").asText(),before.get("plan").asText(),before.get("status").asText(),
+                    """,project,id,before.get("title").asText(),before.get("plan").asText(),Job.Status.parse(before.get("status").asText()).name(),
                     before.get("createdAt").asText(),jobNotes(before),selected,selected);
                 if(selected)selection.touch(project);
                 before=json.valueToTree(existing(id));
@@ -269,7 +269,7 @@ public class PanelService {
                 job.setTitle(before.get("title").asText());
                 job.setPlan(before.get("plan").asText());
                 job.setNotes(jobNotes(before));
-                job.setStatus(Job.Status.valueOf(before.get("status").asText()));
+                job.setStatus(Job.Status.parse(before.get("status").asText()));
                 jobs.saveAndFlush(job);
                 before=json.valueToTree(job);
             }

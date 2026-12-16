@@ -114,6 +114,15 @@ class PanelTest {
         assertEquals(409,browser("history/"+latest()+"/undo"));
     }
 
+    @Test void inprogressSurvivesDeleteUndoAndSupportsOldClients() throws Exception {
+        long job=create();
+        apply("update_job_status",Map.of("id",job,"status","inprogress"));
+        assertEquals("inprogress",call("list_jobs",Map.of("status","inprogress")).at("/0/status").asText());
+        apply("delete_job",Map.of("id",job));
+        undo();
+        assertEquals("inprogress",call("list_jobs",Map.of("status","running")).at("/0/status").asText());
+    }
+
     @Test void deletingSelectedChangesTimestampAndUndoRestores() throws Exception {
         long job=create();
         selection.set(1L,List.of(job),selection.version(1L));

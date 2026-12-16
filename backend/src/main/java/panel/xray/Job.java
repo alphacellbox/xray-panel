@@ -6,7 +6,18 @@ import java.time.Instant;
 @Entity
 @Table(name = "jobs")
 public class Job {
-    public enum Status { planned, running, done }
+    public enum Status {
+        // Keep the stored name for existing rows and PostgreSQL constraints.
+        planned, running, done;
+
+        @com.fasterxml.jackson.annotation.JsonValue
+        public String apiName() { return this == running ? "inprogress" : name(); }
+
+        @com.fasterxml.jackson.annotation.JsonCreator
+        public static Status parse(String status) {
+            return "inprogress".equals(status) ? running : valueOf(status);
+        }
+    }
 
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)

@@ -31,7 +31,7 @@ export default function App() {
   const setFilter = value => setChoice({project:board?.projectId,value})
   const busy = !!(saving||offline||changing)
   const change = (path,fields) => panel.change(path,fields,board.projectId)
-  const jobs = board?.jobs || []
+  const jobs = (board?.jobs || []).map(job=>job.status==='running' ? {...job,status:'inprogress'} : job)
   function matching(key) {
     if (key==='idea') return board?.ideas || []
     if (key==='finished') return jobs.filter(job=>job.status==='done')
@@ -82,7 +82,7 @@ export default function App() {
       {filter==='idea' && board
         ? <Ideas key={board.projectId} board={board} busy={busy} change={change}/>
         : <div className="columns" inert={!!(offline||changing)}>
-        {(filter==='finished' ? ['done'] : ['planned','running','done']).map(status=>{
+        {(filter==='finished' ? ['done'] : ['planned','inprogress','done']).map(status=>{
           const list=visible.filter(j=>j.status===status)
           const n=list.filter(j=>selected.has(j.id)).length
           return <section key={status} className={'col '+status}>

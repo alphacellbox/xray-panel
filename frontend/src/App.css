@@ -2,7 +2,7 @@
 
 :root {
   --planned: #4c8dff;
-  --running: #ff9a3c;
+  --inprogress: #ff9a3c;
   --done: #3ddc97;
 }
 
@@ -12,7 +12,7 @@ main { position: relative; z-index: 1; max-width: 1200px; margin: 0 auto; paddin
 /* header */
 header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; animation: rise .6s ease both; }
 h1 { margin: 0; font-size: 2rem; letter-spacing: .5px; font-weight: 700; }
-h1 span { background: linear-gradient(90deg, var(--planned), var(--running), var(--done), var(--planned)); background-size: 300% 100%;
+h1 span { background: linear-gradient(90deg, var(--planned), var(--inprogress), var(--done), var(--planned)); background-size: 300% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: flow 8s linear infinite; }
 .toolbar { display: flex; align-items: center; gap: 10px; }
 .selected-count { padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
@@ -31,7 +31,7 @@ button.ghost.active { border-color: var(--done); color: var(--done); box-shadow:
 @media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
 .col { --c: var(--planned); padding: 14px; border-radius: 18px; background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
   animation: rise .7s ease both; }
-.col.running { --c: var(--running); animation-delay: .1s; }
+.col.inprogress { --c: var(--inprogress); animation-delay: .1s; }
 .col.done { --c: var(--done); animation-delay: .2s; }
 .col-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .col-head h2 { margin: 0; text-transform: capitalize; font-size: 1.05rem; color: var(--c); text-shadow: 0 0 14px var(--c); letter-spacing: .5px; }
@@ -48,7 +48,7 @@ button.ghost.active { border-color: var(--done); color: var(--done); box-shadow:
 .check input:indeterminate + .box::after { content: ''; width: 10px; height: 2px; background: #000; }
 .check input:disabled + .box { opacity: .35; cursor: default; }
 .col .check { --c: inherit; }
-.col.planned .check { --c: var(--planned); } .col.running .check { --c: var(--running); } .col.done .check { --c: var(--done); }
+.col.planned .check { --c: var(--planned); } .col.inprogress .check { --c: var(--inprogress); } .col.done .check { --c: var(--done); }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes flow { to { background-position: 300% 0; } }
 @keyframes spin { to { --angle: 360deg; } }
