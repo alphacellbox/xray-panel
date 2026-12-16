@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { request } from './panel'
 
-const names = {create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
+const names = {create_project:'Create project', move_job:'Move job', add_idea:'Add idea',create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
   delete_job:'Delete job', clear_selection:'Clear selection', add_job_note:'Add note', undo:'Undo'}
 const time = t => new Date(t).toLocaleString()
 
@@ -9,6 +9,9 @@ function Snapshot({ data }) {
   if (!data) return null
   if (Array.isArray(data)) return <p>Selection · {data.map(id=>'#'+id).join(', ') || 'Empty'}</p>
   return <>
+    {data.name && <strong>{data.name}</strong>}
+    {data.destination && <strong>Move to {data.destination}</strong>}
+    {data.text && !data.kind && <p>{data.text}</p>}
     {data.id && <small>#{data.id} {data.currentTitle}</small>}
     {data.title && <strong>{data.title}</strong>}
     {data.status && <div>Status · {data.status}</div>}
@@ -27,10 +30,10 @@ export default function Activity({ board, refresh, saving }) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const serial = useRef(0)
-  async function load(cursor) {
+  async function load(projectId,cursor) {
     const ticket = ++serial.current
     try {
-      const entries = await request('/history' + (cursor ? '?before=' + cursor : ''))
+      const entries = await request('/history?projectId='+projectId + (cursor ? '&before=' + cursor : ''))
       if (ticket !== serial.current) return
       setHistory(old => cursor ? [...old,...entries] : entries)
       setMore(entries.length === 30)
@@ -38,9 +41,9 @@ export default function Activity({ board, refresh, saving }) {
   }
   useEffect(() => {
     if (!open) return
-    const timer = setTimeout(() => load(), 0)
+    const timer = setTimeout(() => load(board.projectId), 0)
     return () => clearTimeout(timer)
-  }, [open, board.revision])
+  }, [open, board.revision, board.projectId])
 
   async function act(path, description) {
     if (busy || !window.confirm(description)) return
@@ -61,7 +64,7 @@ export default function Activity({ board, refresh, saving }) {
     {message && <p role="status">{message}</p>}
     {error && <p className="error" role="alert">⚠ {error} <button className="ghost" onClick={()=>setError('')}>Dismiss</button></p>}
     {board.pending.map(p=><details key={p.id} className="entry pending">
-      <summary>#{p.id} · {names[p.operation]} · {p.args.currentTitle || p.args.title || 'Selected jobs'} <small>{p.actor} · {time(p.createdAt)}</small></summary>
+      <summary>#{p.id} · {names[p.operation]} · {p.args.currentTitle || p.args.title || p.args.name || p.args.text ||  'Selected jobs'} <small>{p.actor} · {time(p.createdAt)}</small></summary>
       <Snapshot data={p.args}/>
       <div className="actions">
         <button className={'ghost '+(p.operation==='delete_job'?'danger':'accept')} disabled={busy||saving}
@@ -80,7 +83,7 @@ export default function Activity({ board, refresh, saving }) {
         </div>
         {h.canUndo && <button className="ghost" disabled={busy||saving} onClick={()=>act('/history/'+h.id+'/undo','Undo '+names[h.operation]+'? '+(h.operation==='create_job'?'This removes the job.':''))}>Undo change</button>}
       </details>)}
-      {more && <button className="ghost" onClick={()=>load(history.at(-1).id)}>Older changes</button>}
+      {more && <button className="ghost" onClick={()=>load(board.projectId,history.at(-1).id)}>Older changes</button>}
     </div>}
   </aside>
 }

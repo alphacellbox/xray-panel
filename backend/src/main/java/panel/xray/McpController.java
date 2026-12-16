@@ -50,14 +50,14 @@ public class McpController {
         if(method.equals("initialize")){
             String name=req.at("/params/clientInfo/name").asText("MCP").replaceAll("[^a-zA-Z0-9._ -]","").strip();
             session=java.util.UUID.randomUUID().toString();
-            clients.put(session,(name.isBlank()?"MCP":name.substring(0,Math.min(64,name.length())))+" · "+session.substring(0,8));
+            clients.put(session,(name.isBlank()?"MCP":name.substring(0,Math.min(64,name.length())))+" Â· "+session.substring(0,8));
         }
         try {
             res.set("result", switch (method) {
                 case "initialize" -> initialize(req.path("params"));
                 case "ping" -> om.createObjectNode();
                 case "tools/list" -> toolsList();
-                case "tools/call" -> toolsCall(req.path("params"),clients.getOrDefault(session,"MCP · unknown client"));
+                case "tools/call" -> toolsCall(req.path("params"),clients.getOrDefault(session,"MCP Â· unknown client"));
                 default -> throw new IllegalArgumentException("Unknown method: " + method);
             });
         } catch (IllegalArgumentException e) {
@@ -88,12 +88,16 @@ public class McpController {
     private ObjectNode tool(ArrayNode arr, String name, String desc, String propsJson, String... required) {
         ObjectNode t = arr.addObject();
         t.put("name", name);
-        t.put("description", java.util.Set.of("get_selected_jobs","list_jobs","get_request").contains(name)
+        t.put("description", java.util.Set.of("get_selected_jobs","list_jobs","get_request","list_projects","list_ideas").contains(name)
             ?desc:desc+" Requests a change only. The owner must approve it in the panel. Never report a pending request as applied.");
         try {
             ObjectNode schema = t.putObject("inputSchema");
             schema.put("type", "object");
             schema.set("properties", om.readTree(propsJson));
+            if(!name.equals("list_projects")&&!name.equals("get_request")){
+                ((ObjectNode)schema.get("properties")).putObject("projectId").put("type","integer").put("minimum",1)
+                    .put("description","Project ID from list_projects. Defaults to the active dashboard project. Pass explicitly for ongoing research.");
+            }
             ArrayNode req = schema.putArray("required");
             for (String s : required) req.add(s);
         } catch (Exception e) {
@@ -106,6 +110,14 @@ public class McpController {
         ObjectNode r = om.createObjectNode();
         ArrayNode a = r.putArray("tools");
         String st = "{\"type\":\"string\",\"enum\":[\"planned\",\"running\",\"done\"]}";
+        tool(a,"list_projects","List project IDs and names. The active project is the default for jobs and ideas.","{}");
+        tool(a,"create_project","Propose a new project. Approval does not switch the owner view. Check get_request for createdProjectId.",
+            "{\"name\":{\"type\":\"string\"}}","name");
+        tool(a,"move_job","Move a job from projectId to targetProjectId. The moved job starts unselected.",
+            "{\"id\":{\"type\":\"integer\"},\"targetProjectId\":{\"type\":\"integer\"}}","id","targetProjectId");
+        tool(a,"list_ideas","Read independent ideas for one project. Ideas are separate from jobs.","{}");
+        tool(a,"add_idea","Propose a standalone idea for a project. Never create a job for an idea.",
+            "{\"text\":{\"type\":\"string\",\"maxLength\":500}}","text");
         tool(a, "list_jobs", "List jobs in the X-Ray panel, newest first. Optional status filter.",
                 "{\"status\":" + st + "}");
         tool(a, "create_job", "Save a new job in the panel. Only call after the user approved it. Default status is planned.",
@@ -120,7 +132,7 @@ public class McpController {
         tool(a, "edit_job", "Change a job's title and/or plan.",
                 "{\"id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"}}", "id");
         tool(a,"add_job_note","Record a job note. For a workaround supply the blockerId string from the same job.",
-            "{\"id\":{\"type\":\"integer\"},\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"unfinished\",\"idea\",\"discovery\",\"missing\"]},\"text\":{\"type\":\"string\"},\"blockerId\":{\"type\":\"string\"}}","id","kind","text");
+            "{\"id\":{\"type\":\"integer\"},\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"unfinished\",\"discovery\",\"missing\"]},\"text\":{\"type\":\"string\"},\"blockerId\":{\"type\":\"string\"}}","id","kind","text");
         tool(a,"get_request","Check whether a change was approved, rejected or is still pending.",
             "{\"id\":{\"type\":\"integer\"}}","id");
         return r;
@@ -130,16 +142,19 @@ public class McpController {
         String name = params.path("name").asText("");
         JsonNode a = params.path("arguments");
         try {
+            Long project=a.has("projectId")?PanelService.number(a,"projectId"):null;
             Object out = switch (name) {
+                case "list_projects" -> panel.projects();
+                case "list_ideas" -> panel.ideas(project);
                 case "list_jobs" -> {
-                    var all = repo.findAllByOrderByIdDesc();
+                    var all = repo.findByProjectIdOrderByIdDesc(selection.resolve(project));
                     if (a.hasNonNull("status")) {
                         Job.Status s = Job.Status.valueOf(a.get("status").asText());
                         all = all.stream().filter(j -> j.getStatus() == s).toList();
                     }
                     yield all;
                 }
-                case "get_selected_jobs" -> selection.snapshot();
+                case "get_selected_jobs" -> selection.snapshot(project);
                 case "get_request" -> panel.request(PanelService.number(a,"id"));
                 default -> panel.propose(name,a,actor);
             };

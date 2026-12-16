@@ -1,11 +1,12 @@
 import { useState, useEffect } from 'react'
 import { createPanel, request } from './panel'
+import { Projects, Ideas } from './Projects'
 import JobCard from './JobCard'
 import Activity from './Activity'
 import Starfield from './Starfield'
 import './App.css'
 
-const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',unfinished:'Unfinished',idea:'Ideas',discovery:'Discoveries',missing:'Missing'}
+const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',unfinished:'Unfinished',discovery:'Discoveries',missing:'Missing'}
 let audio
 function ping(on) {
   try {
@@ -21,11 +22,15 @@ function ping(on) {
 }
 
 export default function App() {
-  const [{ board, selected, error, saving, offline }, publish] = useState({selected:new Set()})
+  const [{ board, selected, error, saving, offline, changing }, publish] = useState({selected:new Set()})
   const [panel] = useState(()=>createPanel(request,publish))
   const [sound,setSound] = useState(()=>localStorage.getItem('xray-sound')==='1')
   const [now,setNow] = useState(Date.now)
-  const [filter,setFilter] = useState('')
+  const [choice,setChoice] = useState({})
+  const filter = choice.project===board?.projectId ? choice.value : ''
+  const setFilter = value => setChoice({project:board?.projectId,value})
+  const busy = !!(saving||offline||changing)
+  const change = (path,fields) => panel.change(path,fields,board.projectId)
   const jobs = board?.jobs || []
   const matching = key => key ? jobs.filter(j=>j.notes.some(n=>n.kind===key)) : jobs
   const visible = matching(filter)
@@ -54,22 +59,24 @@ export default function App() {
         <h1><span>X-Ray</span> Panel</h1>
         <div className="toolbar">
           <div className={'selected-count '+(selected.size?'on':'')}>{selected.size} selected</div>
-          {selected.size>0 && <button className="ghost" disabled={offline} onClick={()=>panel.choose([])}>Clear selection</button>}
+          {selected.size>0 && <button className="ghost" disabled={offline||changing} onClick={()=>panel.choose([])}>Clear selection</button>}
           <button className={'ghost '+(sound?'active':'')} onClick={toggleSound}>Sound {sound?'on':'off'}</button>
         </div>
       </header>
+      {board && <Projects key={'project-'+board.projectId} board={board} busy={busy} change={change}/>}
       <p className="hint">Select jobs, wait for “Synced”, then ask your AI to read your selection. Approve proposed changes here.</p>
       {offline && <p className="error" role="alert">⚠ Panel offline. Displayed information may be outdated. Retrying…</p>}
       {error && <p className="error" role="alert">⚠ {error} <button className="ghost" onClick={panel.dismiss}>Dismiss</button></p>}
-      {board && <Activity board={board} refresh={panel.refresh} saving={saving || offline}/>}
+      {board && <Activity key={'activity-'+board.projectId} board={board} refresh={panel.refresh} saving={busy}/>}
+      {board && <Ideas key={'ideas-'+board.projectId} board={board} busy={busy} change={change}/>}
       <nav className="filters" aria-label="Filter jobs by note">
         {Object.entries(filters).map(([key,label])=>
           <button key={key} className={'filter '+key} aria-pressed={key===filter} onClick={()=>setFilter(key)}>
             {label} <b>{matching(key).length}</b>
           </button>)}
-        <small role="status">{offline ? 'Offline' : saving ? 'Saving…' : !board ? 'Loading…' : error ? 'Check selection' : '✓ Synced'}</small>
+        <small role="status">{offline ? 'Offline' : busy ? 'Saving…' : !board ? 'Loading…' : error ? 'Check selection' : '✓ Synced'}</small>
       </nav>
-      <div className="columns" inert={!!offline}>
+      <div className="columns" inert={!!(offline||changing)}>
         {['planned','running','done'].map(status=>{
           const list=visible.filter(j=>j.status===status)
           const n=list.filter(j=>selected.has(j.id)).length
@@ -83,7 +90,7 @@ export default function App() {
               </label>
               <h2>{status}</h2><span className="pill">{list.length}</span>
             </div>
-            {list.map(job=><JobCard key={job.id} job={job} checked={selected.has(job.id)}
+            {list.map(job=><JobCard key={job.id} job={job} projects={board.projects} busy={busy} change={change} checked={selected.has(job.id)}
               onToggle={id=>toggle([id])} now={now} selectedAt={selected.has(job.id)?job.selectedAt:null}/>)}
             {!list.length && <div className="empty">{!board?'Waiting for jobs…':filter?'No matching jobs':'No jobs yet'}</div>}
           </section>

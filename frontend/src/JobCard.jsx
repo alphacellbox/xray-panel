@@ -1,9 +1,10 @@
+import { MoveJob } from './Projects'
 import { useState } from 'react';
 import './JobCard.css';
 
 const noteLabels = {
   blocker: 'Blocker', workaround: 'Workaround', unfinished: 'Unfinished',
-  idea: 'Idea', discovery: 'Discovery', missing: 'Missing',
+  discovery: 'Discovery', missing: 'Missing',
 };
 
 function dateText(value) {
@@ -12,7 +13,7 @@ function dateText(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-export default function JobCard({ job, checked, onToggle, now, selectedAt }) {
+export default function JobCard({ job, projects, busy, change, checked, onToggle, now, selectedAt }) {
   const [expanded, setExpanded] = useState(false);
   const notes = Array.isArray(job.notes) ? job.notes : [];
   const select = () => onToggle(job.id);
@@ -45,6 +46,7 @@ export default function JobCard({ job, checked, onToggle, now, selectedAt }) {
           <div className="job-card__note-head"><span className={`job-card__note-kind job-card__note-kind--${note.kind}`}>#{note.id} · {noteLabels[note.kind] || note.kind}</span>{note.createdAt && <time>{dateText(note.createdAt)}</time>}</div>
           <p>{note.text}</p>{note.blockerId && <small>Blocker · {note.blockerId}</small>}
         </li>)}</ul> : <p className="job-card__empty">No notes yet.</p>}
+        <MoveJob job={job} projects={projects} busy={busy} change={change}/>
       </section>}
     </article>
   );

@@ -42,6 +42,9 @@ class PanelTest {
         db.update("delete from panel_requests");
         db.update("delete from panel_history");
         db.update("delete from jobs");
+        db.update("delete from panel_ideas");
+        db.update("update panel_state set active_project=1");
+        db.update("delete from panel_projects where id<>1");
         var resp=mvc.perform(post("/mcp").contentType("application/json").content("""
            {"id":1,"method":"initialize","params":{"clientInfo":{"name":"Codex-test"}}}
            """)).andReturn().getResponse();
@@ -75,7 +78,7 @@ class PanelTest {
         return r.path("jobId").asLong();
     }
     long create()throws Exception{return apply("create_job",Map.of("title","Fixture","plan","Review fixture"));}
-    long latest(){return ((Number)panel.history(null).getFirst().get("id")).longValue();}
+    long latest(){return ((Number)panel.history(null,null).getFirst().get("id")).longValue();}
     void undo()throws Exception{assertEquals(200,browser("history/"+latest()+"/undo"));}
 
     @Test
@@ -102,7 +105,7 @@ class PanelTest {
         assertEquals(409,browser(path));
         assertTrue(call("list_jobs",Map.of()).isEmpty());
         long job=create();
-        assertTrue(panel.history(null).getFirst().get("actor").toString().startsWith("Codex-test"));
+        assertTrue(panel.history(null,null).getFirst().get("actor").toString().startsWith("Codex-test"));
         var change=propose("edit_job",Map.of("id",job,"title","stale"));
         apply("update_job_status",Map.of("id",job,"status","running"));
         assertEquals(409,browser("requests/"+change+"/approve"));
@@ -113,22 +116,22 @@ class PanelTest {
 
     @Test void deletingSelectedChangesTimestampAndUndoRestores() throws Exception {
         long job=create();
-        selection.set(List.of(job),selection.version());
+        selection.set(1L,List.of(job),selection.version(1L));
         var before=call("get_selected_jobs",Map.of());
         apply("delete_job",Map.of("id",job));
         var after=call("get_selected_jobs",Map.of());
         assertEquals(0,after.get("count").asInt());
         assertNotEquals(before.get("selectionChangedAt"),after.get("selectionChangedAt"));
         undo();
-        assertEquals(List.of(job),selection.ids());
+        assertEquals(List.of(job),selection.ids(1L));
         apply("clear_selection",Map.of());
-        assertTrue(selection.ids().isEmpty());
+        assertTrue(selection.ids(1L).isEmpty());
         undo();
-        assertEquals(List.of(job),selection.ids());
+        assertEquals(List.of(job),selection.ids(1L));
     }
 
     @Test void unchangedBoardSendsNoBodyAndStaleTabLoses() throws Exception {
-        long a=create(),b=create(),version=selection.version();
+        long a=create(),b=create(),version=selection.version(1L);
         var board=panel.board(null);
         var response=mvc.perform(get("/api/board?since="+board.get("revision"))).andReturn().getResponse();
         assertEquals(204,response.getStatus());
@@ -140,14 +143,14 @@ class PanelTest {
                 gate.await();
                 return mvc.perform(put("/api/selection").header("Origin","http://localhost:5173")
                     .header("X-Panel-Action","panel").contentType("application/json")
-                    .content(mapper.writeValueAsBytes(Map.of("ids",List.of(id),"version",version))))
+                    .content(mapper.writeValueAsBytes(Map.of("ids",List.of(id),"version",version,"projectId",1))))
                     .andReturn().getResponse().getStatus();
             }));
             gate.countDown();
             assertEquals(Set.of(200,409),Set.of(actions.get(0).get(),actions.get(1).get()));
         }
-        assertEquals(1,selection.ids().size());
-        assertEquals(version+1,selection.version());
+        assertEquals(1,selection.ids(1L).size());
+        assertEquals(version+1,selection.version(1L));
         assertNotNull(panel.board((Long)board.get("revision")));
     }
 
@@ -155,19 +158,88 @@ class PanelTest {
         db.update("insert into jobs(title,plan,status,created_at,updated_at) select 'j','p','planned',now(),now() from generate_series(1,1005)");
         var ids=db.queryForList("select id from jobs order by id desc",Long.class);
         assertEquals(1005,ids.size());
-        assertEquals(ids,selection.set(ids,selection.version()).get("ids"));
-        assertEquals(List.of(),selection.set(List.of(),selection.version()).get("ids"));
+        assertEquals(ids,selection.set(1L,ids,selection.version(1L)).get("ids"));
+        assertEquals(List.of(),selection.set(1L,List.of(),selection.version(1L)).get("ids"));
     }
 
     @Test void notesAndUndoPreserveJob() throws Exception {
         long job=create();
-        for(String kind:List.of("blocker","idea","discovery","missing","unfinished"))
+        for(String kind:List.of("blocker","discovery","missing","unfinished"))
             apply("add_job_note",Map.of("id",job,"kind",kind,"text","fixture"));
         var notes=call("list_jobs",Map.of()).at("/0/notes");
-        assertEquals(5,notes.size());
+        assertEquals(4,notes.size());
         apply("add_job_note",Map.of("id",job,"kind","workaround","text","test","blockerId",notes.get(0).get("id").asText()));
-        assertEquals(6,call("list_jobs",Map.of()).at("/0/notes").size());
+        assertEquals(5,call("list_jobs",Map.of()).at("/0/notes").size());
         undo();
         assertEquals(notes,call("list_jobs",Map.of()).at("/0/notes"));
+    }
+
+    @Autowired IdeaMigration migration;
+    @Test void projectSeparationAndStaleWrites() throws Exception {
+        long first=create();
+        selection.set(1L,List.of(first),selection.version(1));
+        long v=selection.version(1);
+        long request=propose("create_project",Map.of("name","Second"));
+        assertEquals(1,call("list_projects",Map.of()).size());
+        assertEquals(200,browser("requests/"+request+"/approve"));
+        long second=call("get_request",Map.of("id",request)).get("createdProjectId").asLong();
+        long other=propose("create_job",Map.of("projectId",second,"title","Other","plan","Other plan"));
+        assertTrue(((List<?>)panel.board(null).get("pending")).isEmpty());
+        assertEquals(409,browser("requests/"+other+"/approve"));
+        panel.switchTo(1L,second,null);
+        assertThrows(IllegalArgumentException.class,()->panel.switchTo(second,null," second "));
+        assertTrue(call("list_jobs",Map.of()).isEmpty());
+        assertTrue(panel.history(null,second).isEmpty());
+        assertEquals(1,call("get_selected_jobs",Map.of("projectId",1)).get("count").asInt());
+        assertEquals(0,call("get_selected_jobs",Map.of()).get("count").asInt());
+        assertEquals(200,browser("requests/"+other+"/approve"));
+        long job=call("list_jobs",Map.of()).at("/0/id").asLong();
+        assertNotEquals(first,job);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->selection.set(1L,List.of(),v));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->selection.set(second,List.of(first),selection.version(second)));
+        assertThrows(IllegalArgumentException.class,()->panel.propose("delete_job",mapper.valueToTree(Map.of("id",first)),"test"));
+        selection.set(second,List.of(job),selection.version(second));
+        apply("clear_selection",Map.of());
+        assertEquals(List.of(first),selection.ids(1));
+        panel.switchTo(second,1L,null);
+        assertEquals(v,selection.version(1));
+        assertEquals(1,panel.history(null,1L).size());
+        assertEquals(first,call("list_jobs",Map.of()).at("/0/id").asLong());
+    }
+
+    @Test void moveAndUndoNeverTransferIdeasOrSelection() throws Exception {
+        apply("add_idea",Map.of("text","Global search"));
+        assertTrue(call("list_jobs",Map.of()).isEmpty());
+        panel.addIdea(1L,"global search");
+        assertEquals(1,call("list_ideas",Map.of()).size());
+        long first=create();
+        assertThrows(IllegalArgumentException.class,()->panel.propose("add_job_note",
+            mapper.valueToTree(Map.of("id",first,"kind","idea","text","no")),"test"));
+        selection.set(1L,List.of(first),selection.version(1));
+        panel.switchTo(1L,null,"Destination");
+        long second=selection.active();
+        panel.switchTo(second,1L,null);
+        apply("move_job",Map.of("id",first,"targetProjectId",second));
+        assertTrue(call("list_jobs",Map.of()).isEmpty());
+        assertTrue(selection.ids(1).isEmpty());
+        assertTrue(selection.ids(second).isEmpty());
+        assertTrue(call("list_ideas",Map.of("projectId",second)).isEmpty());
+        assertEquals(first,call("list_jobs",Map.of("projectId",second)).at("/0/id").asLong());
+        undo();
+        assertEquals(first,call("list_jobs",Map.of()).at("/0/id").asLong());
+        apply("delete_job",Map.of("id",first));
+        undo();
+        assertEquals(1,call("list_ideas",Map.of()).size());
+        assertTrue(call("list_jobs",Map.of()).at("/0/notes").isEmpty());
+    }
+
+    @Test void migrateLegacyIdeasOnlyOnce() throws Exception {
+        long job=create();
+        db.update("update jobs set notes=? where id=?",mapper.writeValueAsString(List.of(
+            Map.of("kind","idea","text","One"),Map.of("kind","unfinished","text","Two"))),job);
+        migration.run(null);
+        migration.run(null);
+        assertEquals(1,panel.ideas(1L).size());
+        assertEquals("unfinished",call("list_jobs",Map.of()).at("/0/notes/0/kind").asText());
     }
 }

@@ -40,6 +40,15 @@ public class Job {
     public String getNotes() { return notes; }
     public void setNotes(String notes) { this.notes = notes; }
 
+    @Column(nullable=false,columnDefinition="bigint default 1 references panel_projects(id)")
+    private Long projectId=1L;
+    public Long getProjectId() { return projectId; }
+    public void moveTo(long project) {
+        projectId=project;
+        selected=false;
+        selectedAt=null;
+    }
+
     public boolean isSelected() { return selected; }
     public Instant getSelectedAt() { return selectedAt; }
 

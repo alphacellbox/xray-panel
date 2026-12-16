@@ -2,10 +2,10 @@
 // No stale response can overwrite a newer intent. On failure, show the
 // authoritative state and let the user decide whether to reapply.
 export function createPanel(request, publish) {
-  let board, selected = new Set(), saving = false, loading = false
+  let changing=false, board, selected = new Set(), saving = false, loading = false
   let sequence = 0, generation = 0, dirty = false, error = '', offline = false
   function notify() {
-    publish({ board, selected, saving, error, offline })
+    publish({ changing, board, selected, saving, error, offline })
   }
 
   async function refresh(force = false) {
@@ -30,7 +30,7 @@ export function createPanel(request, publish) {
   }
 
   async function choose(ids) {
-    if (!board || offline) return
+    if (!board || offline || changing) return
     selected = new Set(ids)
     dirty = true
     generation++
@@ -44,7 +44,7 @@ export function createPanel(request, publish) {
       while (dirty) {
         dirty = false
         const click = generation, sent = [...selected]
-        const reply = await request('/selection', 'PUT', { ids: sent, version: board.version })
+        const reply = await request('/selection', 'PUT', { ids: sent, version: board.version, projectId:board.projectId })
         const saved = new Set(reply.ids)
         if (saved.size !== sent.length || sent.some(id => !saved.has(id)))
           throw new Error('The saved selection differs.')
@@ -63,7 +63,31 @@ export function createPanel(request, publish) {
       await refresh(true)
     }
   }
-  return { refresh, choose, current: () => selected, dismiss() { error = ''; notify() } }
+  async function change(path, fields, projectId) {
+    if (!board || offline || saving || changing || projectId!==board.projectId) return false
+    changing=true
+    saving=true
+    sequence++
+    loading=false
+    error=''
+    notify()
+    let ok=false
+    try {
+      await request(path,'POST',{...fields,projectId})
+      ok=true
+    } catch (e) {
+      error = e.status===409 ? 'Project changed. Check the active project and try again.'
+        : e.status===400 ? 'Check your input. Project names must be unique.'
+        : 'Could not confirm this change. Check the board before trying again.'
+    } finally {
+      saving=false
+      await refresh(true)
+      changing=false
+      notify()
+    }
+    return ok
+  }
+  return { refresh, choose, change, current: () => selected, dismiss() { error = ''; notify() } }
 }
 
 export async function request(path, method = 'GET', body) {

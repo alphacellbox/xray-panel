@@ -41,6 +41,12 @@ public class PanelService {
         require(a.path(key).isTextual()&&!a.path(key).asText().isBlank(),"Missing "+key);
         return a.get(key).asText().strip();
     }
+    private String jobNotes(JsonNode snapshot) {
+        var notes=json.createArrayNode();
+        for(var note:snapshot.path("notes"))if(!note.path("kind").asText().equals("idea"))notes.add(note);
+        return notes.toString();
+    }
+
     private long last(long id) {
         return db.queryForObject("select coalesce(max(id),0) from panel_history where job_id=?",Long.class,id);
     }
@@ -48,17 +54,79 @@ public class PanelService {
         return jobs.findById(id).orElseThrow(()->new IllegalArgumentException("Unknown job"));
     }
 
+    public List<Map<String,Object>> projects() {
+        return db.queryForList("select id,name,id=(select active_project from panel_state where id=1) as active from panel_projects order by lower(name),id");
+    }
+
+    private String name(String raw) {
+        String value=raw==null?"":raw.strip();
+        require(!value.isBlank() && value.length()<=120 && value.chars().noneMatch(Character::isISOControl),
+            "Enter a project name of 1 to 120 characters");
+        require(!db.queryForObject("select exists(select 1 from panel_projects where lower(name)=lower(?))",Boolean.class,value),
+            "This project already exists");
+        return value;
+    }
+
+    private long createProject(String raw) {
+        return db.queryForObject("insert into panel_projects(name) values(?) returning id",Long.class,name(raw));
+    }
+
+    @Transactional
+    public void switchTo(Long from,Long id,String title) {
+        selection.lock();
+        conflict(from==null||from!=selection.active());
+        require((id==null)!=(title==null),"Choose or create one project");
+        long target=id==null?createProject(title):selection.resolve(id);
+        db.update("update panel_state set active_project=?,revision=revision+1 where id=1",target);
+    }
+
+    @Transactional
+    public void addIdea(Long project,String value) {
+        selection.lock();
+        conflict(project==null||project!=selection.active());
+        require(value!=null&&!value.isBlank()&&value.strip().length()<=500,"Enter an idea up to 500 characters");
+        if(db.update("insert into panel_ideas(project_id,text) values(?,?) on conflict do nothing",project,value.strip())>0)
+            selection.bump();
+    }
+
+    public List<Map<String,Object>> ideas(Long requested) {
+        return db.queryForList("select id,project_id as \"projectId\",text,created_at as \"createdAt\" from panel_ideas where project_id=? order by id desc",selection.resolve(requested));
+    }
+
+    @Transactional
+    public void move(long project,long id,long target) {
+        selection.lock();
+        conflict(project!=selection.active());
+        var args=json.createObjectNode().put("projectId",project).put("id",id).put("targetProjectId",target);
+        var request=propose("move_job",args,"Panel");
+        decide((Long)request.get("requestId"),true);
+    }
+
     @Transactional
     public Map<String,Object> propose(String op,JsonNode args,String actor) {
         selection.lock();
+        long project=selection.resolve(args.has("projectId")?number(args,"projectId"):null);
         ObjectNode a=json.createObjectNode();
         Long id=null;
-        if(!Set.of("create_job","clear_selection").contains(op)) {
+        if(!Set.of("create_job","clear_selection","create_project","add_idea").contains(op)) {
             id=number(args,"id");
+            require(existing(id).getProjectId()==project,"Job does not belong to this project");
             a.put("id",id);
             a.put("currentTitle",existing(id).getTitle());
         }
         switch(op) {
+            case "add_idea" -> {
+                String idea=text(args,"text");
+                require(idea.length()<=500,"Idea exceeds 500 characters");
+                a.put("text",idea);
+            }
+            case "create_project" -> a.put("name",name(text(args,"name")));
+            case "move_job" -> {
+                long target=selection.resolve(number(args,"targetProjectId"));
+                require(target!=project,"Choose a different destination");
+                a.put("targetProjectId",target);
+                a.put("destination",db.queryForObject("select name from panel_projects where id=?",String.class,target));
+            }
             case "create_job","edit_job" -> {
                 if(op.equals("create_job")||args.has("title")) {
                     String title=text(args,"title");
@@ -72,10 +140,10 @@ public class PanelService {
             }
             case "update_job_status" -> a.put("status",Job.Status.valueOf(text(args,"status")).name());
             case "delete_job" -> { }
-            case "clear_selection" -> a.set("ids",json.valueToTree(selection.ids()));
+            case "clear_selection" -> a.set("ids",json.valueToTree(selection.ids(project)));
             case "add_job_note" -> {
                 String kind=text(args,"kind");
-                require(Set.of("idea","discovery","blocker","workaround","unfinished","missing").contains(kind),"Invalid note kind");
+                require(Set.of("discovery","blocker","workaround","unfinished","missing").contains(kind),"Invalid note kind");
                 a.put("kind",kind).put("text",text(args,"text"));
                 if(kind.equals("workaround")) {
                     String ref=text(args,"blockerId");
@@ -88,18 +156,18 @@ public class PanelService {
             }
             default -> throw new IllegalArgumentException("Unknown tool");
         }
-        long base=id==null?selection.version():last(id);
+        long base=id==null?selection.version(project):last(id);
         Long request=db.queryForObject("""
-            insert into panel_requests(actor,operation,args,base,job_id) values (?,?,?,?,?) returning id
-            """,Long.class,actor,op,a.toString(),base,id);
+            insert into panel_requests(actor,operation,args,base,job_id,project_id) values (?,?,?,?,?,?) returning id
+            """,Long.class,actor,op,a.toString(),base,id,project);
         selection.bump();
-        return Map.of("requestId",request,"status","pending","message",
+        return Map.of("projectId",project,"requestId",request,"status","pending","message",
             "Awaiting approval in X-Ray Panel. Nothing changed yet. Do not resubmit. Use get_request to verify.");
     }
 
     @Transactional(readOnly=true)
     public Map<String,Object> request(long id) {
-        var rows=db.queryForList("select id,state,job_id as \"jobId\",operation from panel_requests where id=?",id);
+        var rows=db.queryForList("select id,state,project_id as \"projectId\",created_project_id as \"createdProjectId\",job_id as \"jobId\",operation from panel_requests where id=?",id);
         require(!rows.isEmpty(),"Unknown request");
         return rows.getFirst();
     }
@@ -111,25 +179,45 @@ public class PanelService {
         conflict(rows.isEmpty());
         var row=rows.getFirst();
         Long id=(Long)row.get("job_id");
+        long project=(Long)row.get("project_id");
+        conflict(project!=selection.active());
         String op=(String)row.get("operation");
         var a=parse(row.get("args"));
         if(approve) {
             long base=(Long)row.get("base");
-            if(id!=null)conflict(base!=last(id));
+            if(id!=null)conflict(base!=last(id)||existing(id).getProjectId()!=project);
+            if(op.equals("add_idea")) {
+                addIdea(project,a.get("text").asText());
+                db.update("update panel_requests set state='approved',resolved_at=now() where id=?",request);
+                selection.bump();
+                return;
+            }
+            if(op.equals("create_project")) {
+                long created=createProject(a.get("name").asText());
+                db.update("update panel_requests set state='approved',created_project_id=?,resolved_at=now() where id=?",created,request);
+                selection.bump();
+                return;
+            }
             JsonNode before=id==null?null:json.valueToTree(existing(id));
             JsonNode after=null;
             if(op.equals("clear_selection")) {
-                conflict(base!=selection.version());
+                conflict(base!=selection.version(project));
                 before=a.get("ids");
-                selection.set(List.of(),base);
+                selection.set(project,List.of(),base);
                 after=json.createArrayNode();
             } else if(op.equals("delete_job")) {
                 boolean wasSelected=existing(id).isSelected();
                 jobs.deleteById(id);
                 jobs.flush();
-                if(wasSelected)selection.touch();
+                if(wasSelected)selection.touch(project);
             } else {
                 Job job=id==null?new Job():existing(id);
+                if(id==null)job.moveTo(project);
+                if(op.equals("move_job")){
+                    boolean checked=job.isSelected();
+                    job.moveTo(a.get("targetProjectId").asLong());
+                    if(checked)selection.touch(project);
+                }
                 if(a.has("title"))job.setTitle(a.get("title").asText());
                 if(a.has("plan"))job.setPlan(a.get("plan").asText());
                 if(a.has("status"))job.setStatus(Job.Status.valueOf(a.get("status").asText()));
@@ -145,18 +233,18 @@ public class PanelService {
                 id=job.getId();
                 after=json.valueToTree(job);
             }
-            log(row.get("actor").toString(),op,id,request,before,after);
+            log(project,row.get("actor").toString(),op,id,request,before,after);
         }
         db.update("update panel_requests set state=?,resolved_at=now(),job_id=? where id=?",
             approve?"approved":"rejected",id,request);
         selection.bump();
     }
 
-    private void log(String actor,String op,Long job,Long request,JsonNode before,JsonNode after) {
+    private void log(long project,String actor,String op,Long job,Long request,JsonNode before,JsonNode after) {
         db.update("""
-            insert into panel_history(actor,operation,job_id,request_id,before_data,after_data,selection_version)
-            values (?,?,?,?,?,?,?)
-            """,actor,op,job,request,before==null?null:before.toString(),after==null?null:after.toString(),selection.version());
+            insert into panel_history(project_id,actor,operation,job_id,request_id,before_data,after_data,selection_version)
+            values (?,?,?,?,?,?,?,?)
+            """,project,actor,op,job,request,before==null?null:before.toString(),after==null?null:after.toString(),selection.version(project));
     }
 
     @Transactional
@@ -166,44 +254,55 @@ public class PanelService {
         conflict(rows.isEmpty());
         var row=rows.getFirst();
         Long id=(Long)row.get("job_id");
+        long project=(Long)row.get("project_id");
+        conflict(project!=selection.active());
         var before=parse(row.get("before_data"));
         var after=parse(row.get("after_data"));
         conflict(row.get("operation").equals("undo"));
         if(id==null) {
-            conflict(selection.version()!=(Long)row.get("selection_version") ||
-                db.queryForObject("select max(id) from panel_history where job_id is null",Long.class)!=event);
+            conflict(selection.version(project)!=(Long)row.get("selection_version") ||
+                db.queryForObject("select max(id) from panel_history where job_id is null and project_id=?",Long.class,project)!=event);
             List<Long> selected=new ArrayList<>();
             before.forEach(n->selected.add(n.asLong()));
-            selection.set(selected,selection.version());
+            selection.set(project,selected,selection.version(project));
         } else {
             conflict(last(id)!=event);
-            if(before.isNull()) {
+            if("move_job".equals(row.get("operation"))) {
+                var current=existing(id);
+                long source=current.getProjectId();
+                conflict(source!=after.get("projectId").asLong());
+                after=json.valueToTree(current);
+                if(current.isSelected())selection.touch(source);
+                current.moveTo(project);
+                jobs.saveAndFlush(current);
+                before=json.valueToTree(current);
+            } else if(before.isNull()) {
                 var current=existing(id);
                 after=json.valueToTree(current);
                 jobs.delete(current);
                 jobs.flush();
-                if(current.isSelected())selection.touch();
+                if(current.isSelected())selection.touch(project);
             } else if(after.isNull()) {
-                boolean selected=before.get("selected").asBoolean()&&selection.version()==(Long)row.get("selection_version");
+                boolean selected=before.get("selected").asBoolean()&&selection.version(project)==(Long)row.get("selection_version");
                 db.update("""
-                    insert into jobs(id,title,plan,status,created_at,updated_at,notes,selected,selected_at)
-                    values (?,?,?,?,?::timestamptz,now(),?,?,case when ? then now() else null end)
-                    """,id,before.get("title").asText(),before.get("plan").asText(),before.get("status").asText(),
-                    before.get("createdAt").asText(),before.get("notes").toString(),selected,selected);
-                if(selected)selection.touch();
+                    insert into jobs(project_id,id,title,plan,status,created_at,updated_at,notes,selected,selected_at)
+                    values (?,?,?,?,?,?::timestamptz,now(),?,?,case when ? then now() else null end)
+                    """,project,id,before.get("title").asText(),before.get("plan").asText(),before.get("status").asText(),
+                    before.get("createdAt").asText(),jobNotes(before),selected,selected);
+                if(selected)selection.touch(project);
                 before=json.valueToTree(existing(id));
             } else {
                 Job job=existing(id);
                 after=json.valueToTree(job);
                 job.setTitle(before.get("title").asText());
                 job.setPlan(before.get("plan").asText());
-                job.setNotes(before.get("notes").toString());
+                job.setNotes(jobNotes(before));
                 job.setStatus(Job.Status.valueOf(before.get("status").asText()));
                 jobs.saveAndFlush(job);
                 before=json.valueToTree(job);
             }
         }
-        log("Panel","undo",id,(Long)row.get("request_id"),after,before);
+        log(project,"Panel","undo",id,(Long)row.get("request_id"),after,before);
         selection.bump();
     }
 
@@ -211,21 +310,25 @@ public class PanelService {
     public Map<String,Object> board(Long since) {
         long rev=selection.revision();
         if(since!=null&&since==rev)return null;
-        var pending=db.queryForList("select id,actor,operation,args,created_at as \"createdAt\" from panel_requests where state='pending' order by id");
+        long project=selection.active();
+        var pending=db.queryForList("select id,actor,operation,args,created_at as \"createdAt\" from panel_requests where state='pending' and project_id=? order by id",project);
         pending.forEach(p->p.put("args",parse(p.get("args"))));
-        return Map.of("revision",rev,"version",selection.version(),"jobs",jobs.findAllByOrderByIdDesc(),"pending",pending);
+        return Map.of("revision",rev,"version",selection.version(project),"jobs",jobs.findByProjectIdOrderByIdDesc(project),"pending",pending,
+            "projectId",project,"projects",projects(),"ideas",ideas(project));
     }
 
     @Transactional(readOnly=true)
-    public List<Map<String,Object>> history(Long before) {
+    public List<Map<String,Object>> history(Long before,Long requested) {
+        long project=selection.active();
+        conflict(requested!=null && requested!=project);
         var rows=db.queryForList("""
             select h.id, h.actor, h.operation, h.job_id as "jobId", h.request_id as "requestId",
                 h.created_at as "createdAt", h.before_data as "before", h.after_data as "after",
                 h.operation <> 'undo' and not exists(select 1 from panel_history x
-                    where x.job_id is not distinct from h.job_id and x.id>h.id)
-                and (h.job_id is not null or h.selection_version=(select selection_version from panel_state where id=1)) as "canUndo"
-            from panel_history h where id<? order by id desc limit 30
-            """,before==null?Long.MAX_VALUE:before);
+                    where x.job_id is not distinct from h.job_id and (h.job_id is not null or x.project_id=h.project_id) and x.id>h.id)
+                and (h.job_id is not null or h.selection_version=(select selection_version from panel_projects where id=h.project_id)) as "canUndo"
+            from panel_history h where project_id=? and id<? order by id desc limit 30
+            """,project,before==null?Long.MAX_VALUE:before);
         rows.forEach(r->{r.put("before",parse(r.get("before")));r.put("after",parse(r.get("after")));});
         return rows;
     }

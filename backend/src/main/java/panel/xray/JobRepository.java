@@ -10,25 +10,25 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 public interface JobRepository extends JpaRepository<Job, Long> {
-    List<Job> findAllByOrderByIdDesc();
+    List<Job> findByProjectIdOrderByIdDesc(long projectId);
 
-    List<Job> findBySelectedTrueOrderByIdDesc();
+    List<Job> findByProjectIdAndSelectedTrueOrderByIdDesc(long projectId);
 
-    long countByIdIn(Collection<Long> ids);
+    long countByProjectIdAndIdIn(long projectId,Collection<Long> ids);
 
     // Bulk updates on purpose: they do not touch updatedAt, a selection is not an edit of the job.
     @Transactional
     @Modifying(clearAutomatically = true)
-    @Query("update Job j set j.selected = false, j.selectedAt = null where j.selected = true")
-    int clearSelection();
+    @Query("update Job j set j.selected = false, j.selectedAt = null where j.projectId = :project and j.selected = true")
+    int clearSelection(@Param("project") long project);
 
     @Transactional
     @Modifying(clearAutomatically = true)
-    @Query("update Job j set j.selected = false, j.selectedAt = null where j.selected = true and j.id not in :ids")
-    int deselectExcept(@Param("ids") Collection<Long> ids);
+    @Query("update Job j set j.selected = false, j.selectedAt = null where j.projectId = :project and j.selected = true and j.id not in :ids")
+    int deselectExcept(@Param("project") long project,@Param("ids") Collection<Long> ids);
 
     @Transactional
     @Modifying(clearAutomatically = true)
-    @Query("update Job j set j.selected = true, j.selectedAt = :now where j.selected = false and j.id in :ids")
-    int selectNew(@Param("ids") Collection<Long> ids, @Param("now") Instant now);
+    @Query("update Job j set j.selected = true, j.selectedAt = :now where j.projectId = :project and j.selected = false and j.id in :ids")
+    int selectNew(@Param("project") long project,@Param("ids") Collection<Long> ids, @Param("now") Instant now);
 }

@@ -11,7 +11,7 @@ import org.springframework.web.server.ResponseStatusException;
 @CrossOrigin(origins={"http://localhost:5173","http://127.0.0.1:5173"},
     methods={RequestMethod.GET,RequestMethod.PUT,RequestMethod.POST})
 public class JobController {
-    public record SelectionInput(List<Long> ids,Long version) {}
+    public record SelectionInput(List<Long> ids,Long version,Long projectId) {}
     private final JobRepository jobs;
     private final SelectionService selection;
     private final PanelService panel;
@@ -25,17 +25,17 @@ public class JobController {
         return Map.of("app","xray-panel","revision",selection.revision());
     }
     @GetMapping("/jobs")
-    public List<Job> list(){return jobs.findAllByOrderByIdDesc();}
+    public List<Job> list(){return jobs.findByProjectIdOrderByIdDesc(selection.active());}
     @GetMapping("/selection")
-    public List<Long> selection(){return selection.ids();}
+    public List<Long> selection(){return selection.ids(selection.active());}
     @GetMapping("/board")
     public ResponseEntity<Map<String,Object>> board(@RequestParam(required=false) Long since){
         var result=panel.board(since);
         return result==null?ResponseEntity.noContent().build():ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
     }
     @GetMapping("/history")
-    public List<Map<String,Object>> history(@RequestParam(required=false) Long before){
-        return panel.history(before);
+    public List<Map<String,Object>> history(@RequestParam(required=false) Long before,@RequestParam(required=false) Long projectId){
+        return panel.history(before,projectId);
     }
 
     private void browser(String origin,String header){
@@ -43,11 +43,35 @@ public class JobController {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN);
     }
 
+    public record ProjectInput(Long projectId,Long targetProjectId,String name,String text){}
+    @ExceptionHandler(IllegalArgumentException.class)
+    public ResponseEntity<Void> invalid(){return ResponseEntity.badRequest().build();}
+
+    @PostMapping("/project")
+    public void changeProject(@RequestBody ProjectInput input,@RequestHeader("Origin") String origin,
+            @RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        panel.switchTo(input.projectId(),input.targetProjectId(),input.name());
+    }
+    @PostMapping("/ideas")
+    public void addIdea(@RequestBody ProjectInput input,@RequestHeader("Origin") String origin,
+            @RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        panel.addIdea(input.projectId(),input.text());
+    }
+    @PostMapping("/jobs/{id}/move")
+    public void move(@PathVariable long id,@RequestBody ProjectInput input,@RequestHeader("Origin") String origin,
+            @RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        if(input.projectId()==null||input.targetProjectId()==null)throw new IllegalArgumentException();
+        panel.move(input.projectId(),id,input.targetProjectId());
+    }
+
     @PutMapping("/selection")
     public Map<String,Object> setSelection(@RequestBody SelectionInput input,@RequestHeader("Origin") String origin,
             @RequestHeader("X-Panel-Action") String header){
         browser(origin,header);
-        return selection.set(input.ids(),input.version());
+        return selection.set(input.projectId(),input.ids(),input.version());
     }
 
     @PostMapping("/requests/{id}/{action}")
