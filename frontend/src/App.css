@@ -98,19 +98,21 @@ button.danger,.error{color:#ffb4bd;border:1px solid #963448;background:#351421}
 .job-card .job-card__note-head{flex-wrap:wrap}
 .job-card.is-selected{box-shadow:inset 3px 0 var(--c)}
 @media(max-width:600px){main{padding:16px 12px}.col{padding:10px}.toolbar{font-size:.8rem}}
-.project-row,.project-row form,.idea-shelf form,.move-job{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.project-row,.project-row form,.idea-view form,.move-job{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .project-row{margin:18px 0 10px}
 .project-row small{color:#9ab3cc;font-size:.8rem}
 .project-picker{display:flex;align-items:center;gap:12px;font-weight:600;min-width:0;max-width:100%;color:#abcaff}
 .project-picker select{width:min(340px,60vw);font-weight:600}
 .project-row form{width:100%}
-.project-row input,.idea-shelf input,.move-job select{flex:1 1 150px}
-main select,.project-row input,.idea-shelf input{min-width:0;max-width:100%;background:#111c2b;color:#edf5ff;border:1px solid #40516e;border-radius:9px;padding:9px 12px;font:inherit}
+.project-row input,.idea-view input,.move-job select{flex:1 1 150px}
+main select,.project-row input,.idea-view input{min-width:0;max-width:100%;background:#111c2b;color:#edf5ff;border:1px solid #40516e;border-radius:9px;padding:9px 12px;font:inherit}
 main select option{background:#111c2b;color:#edf5ff}
 main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
-.idea-shelf{margin-top:10px;border-radius:12px;border:1px solid #453761;background:#171528e8;color:#d7c6ff;padding:12px 16px;font-size:.9rem}
-.idea-shelf summary{cursor:pointer;font-weight:650}
-.idea-shelf summary span{font-size:.8rem;background:#392e59;padding:3px 8px;margin-left:5px;border-radius:10px}
-.idea-shelf ul{display:flex;flex-wrap:wrap;gap:8px;list-style:none;padding:0;margin:10px 0}
-.idea-shelf li{background:#302749;padding:7px 12px;color:#eee6ff;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}
 .move-job{font-size:.8rem;margin-top:14px}
+.finished{--accent:var(--done)}
+.col.idea-view{--c:#c8a8ff}
+.idea-view form{margin-bottom:14px}
+.idea-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,315px),1fr));gap:14px;align-items:start}
+.idea-card .job-card__status{background:var(--c)}
+.idea-card .job-card__badge{color:var(--c)}
+.idea-card .job-card__heading h3{display:block;white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible}

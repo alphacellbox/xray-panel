@@ -35,15 +35,31 @@ export function Ideas({board, busy, change}) {
     e.preventDefault()
     if (text.trim() && await change('/ideas',{text:text.trim()})) setText('')
   }
-  return <details className="idea-shelf" open={board.ideas.length>0}>
-    <summary>✧ Ideas <span>{board.ideas.length}</span></summary>
-    <ul>{board.ideas.map(idea=><li key={idea.id}>{idea.text}</li>)}</ul>
+  return <section className="col idea-view" aria-label="Project ideas">
+    <div className="col-head">
+      <h2>Ideas</h2><span className="pill">{board.ideas.length}</span>
+    </div>
     <form onSubmit={add}>
       <input value={text} maxLength={500} aria-label="New idea" placeholder="Capture an idea for this project…"
         onChange={e=>setText(e.target.value)}/>
       <button className="ghost" disabled={busy||!text.trim()}>Add idea</button>
     </form>
-  </details>
+    <div className="idea-grid">
+      {board.ideas.map(idea=>
+        <article className="job-card idea-card" key={idea.id}>
+          <div className="job-card__top">
+            <span className="job-card__status" aria-hidden="true"/>
+            <span className="job-card__index">#{idea.id}</span>
+            <div className="job-card__heading"><h3>{idea.text}</h3></div>
+          </div>
+          <div className="job-card__meta">
+            <span className="job-card__badge">Idea</span>
+            <time className="job-card__date" dateTime={idea.createdAt}>{new Date(idea.createdAt).toLocaleDateString()}</time>
+          </div>
+        </article>)}
+    </div>
+    {!board.ideas.length && <div className="empty">No ideas yet</div>}
+  </section>
 }
 
 export function MoveJob({job,projects,busy,change}) {

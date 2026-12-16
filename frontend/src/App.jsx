@@ -6,7 +6,7 @@ import Activity from './Activity'
 import Starfield from './Starfield'
 import './App.css'
 
-const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',unfinished:'Unfinished',discovery:'Discoveries',missing:'Missing'}
+const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',unfinished:'Unfinished',idea:'Ideas',discovery:'Discoveries',missing:'Missing',finished:'Finished'}
 let audio
 function ping(on) {
   try {
@@ -32,7 +32,11 @@ export default function App() {
   const busy = !!(saving||offline||changing)
   const change = (path,fields) => panel.change(path,fields,board.projectId)
   const jobs = board?.jobs || []
-  const matching = key => key ? jobs.filter(j=>j.notes.some(n=>n.kind===key)) : jobs
+  function matching(key) {
+    if (key==='idea') return board?.ideas || []
+    if (key==='finished') return jobs.filter(job=>job.status==='done')
+    return key ? jobs.filter(j=>j.notes.some(n=>n.kind===key)) : jobs
+  }
   const visible = matching(filter)
   useEffect(()=>{
     panel.refresh()
@@ -68,16 +72,17 @@ export default function App() {
       {offline && <p className="error" role="alert">⚠ Panel offline. Displayed information may be outdated. Retrying…</p>}
       {error && <p className="error" role="alert">⚠ {error} <button className="ghost" onClick={panel.dismiss}>Dismiss</button></p>}
       {board && <Activity key={'activity-'+board.projectId} board={board} refresh={panel.refresh} saving={busy}/>}
-      {board && <Ideas key={'ideas-'+board.projectId} board={board} busy={busy} change={change}/>}
-      <nav className="filters" aria-label="Filter jobs by note">
+      <nav className="filters" aria-label="Project views">
         {Object.entries(filters).map(([key,label])=>
           <button key={key} className={'filter '+key} aria-pressed={key===filter} onClick={()=>setFilter(key)}>
             {label} <b>{matching(key).length}</b>
           </button>)}
         <small role="status">{offline ? 'Offline' : busy ? 'Saving…' : !board ? 'Loading…' : error ? 'Check selection' : '✓ Synced'}</small>
       </nav>
-      <div className="columns" inert={!!(offline||changing)}>
-        {['planned','running','done'].map(status=>{
+      {filter==='idea' && board
+        ? <Ideas key={board.projectId} board={board} busy={busy} change={change}/>
+        : <div className="columns" inert={!!(offline||changing)}>
+        {(filter==='finished' ? ['done'] : ['planned','running','done']).map(status=>{
           const list=visible.filter(j=>j.status===status)
           const n=list.filter(j=>selected.has(j.id)).length
           return <section key={status} className={'col '+status}>
@@ -95,7 +100,7 @@ export default function App() {
             {!list.length && <div className="empty">{!board?'Waiting for jobs…':filter?'No matching jobs':'No jobs yet'}</div>}
           </section>
         })}
-      </div>
+      </div>}
     </main>
   </>
 }
