@@ -1,0 +1,6 @@
+*.local
+*.log
+.env*
+target/
+node_modules/
+dist/

@@ -1,0 +1,85 @@
+@property --angle { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+
+:root {
+  --planned: #4c8dff;
+  --running: #ff9a3c;
+  --done: #3ddc97;
+}
+
+.starfield { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 0; pointer-events: none; }
+main { position: relative; z-index: 1; max-width: 1200px; margin: 0 auto; padding: 28px 24px 60px; }
+
+/* header */
+header { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; animation: rise .6s ease both; }
+h1 { margin: 0; font-size: 2rem; letter-spacing: .5px; font-weight: 700; }
+h1 span { background: linear-gradient(90deg, var(--planned), var(--running), var(--done), var(--planned)); background-size: 300% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: flow 8s linear infinite; }
+.toolbar { display: flex; align-items: center; gap: 10px; }
+.selected-count { padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
+  color: #9aa4b8; transition: all .3s; font-variant-numeric: tabular-nums; }
+.selected-count.on { color: #fff; border-color: var(--planned); box-shadow: 0 0 18px -2px var(--planned); }
+.counter-num { display: inline-block; min-width: 1ch; font-weight: 700; }
+button.ghost { padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12);
+  color: #cfd6e6; cursor: pointer; font: inherit; transition: all .2s; }
+button.ghost:hover { background: rgba(255,255,255,.1); transform: translateY(-1px); }
+button.ghost.active { border-color: var(--done); color: var(--done); box-shadow: 0 0 14px -4px var(--done); }
+.hint { color: #7f8aa3; margin: 14px 0 22px; animation: rise .7s ease .1s both; }
+.error { color: #ff6b6b; }
+
+/* columns */
+.columns { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; align-items: start; }
+@media (max-width: 900px) { .columns { grid-template-columns: 1fr; } }
+.col { --c: var(--planned); padding: 14px; border-radius: 18px; background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
+  animation: rise .7s ease both; }
+.col.running { --c: var(--running); animation-delay: .1s; }
+.col.done { --c: var(--done); animation-delay: .2s; }
+.col-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.col-head h2 { margin: 0; text-transform: capitalize; font-size: 1.05rem; color: var(--c); text-shadow: 0 0 14px var(--c); letter-spacing: .5px; }
+.pill { margin-left: auto; padding: 2px 10px; border-radius: 999px; font-size: .8rem; color: var(--c); border: 1px solid var(--c); box-shadow: 0 0 10px -4px var(--c); }
+.empty { text-align: center; color: #4d566b; padding: 22px 0; font-size: .9rem; }
+
+/* cards */
+.card { --c: var(--planned); --mx: 50%; --my: 50%; position: relative; margin-bottom: 12px; padding: 14px 14px 14px 46px; border-radius: 14px; cursor: pointer;
+  background: rgba(14, 16, 24, .72); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.07); transition: box-shadow .3s, border-color .3s; }
+.card.running { --c: var(--running); }
+.card.done { --c: var(--done); }
+.card h3 { margin: 0 0 4px; font-size: 1rem; }
+.card p { margin: 0; color: #a9b2c6; white-space: pre-wrap; font-size: .92rem; line-height: 1.45; }
+.card .ticked { display: block; overflow: hidden; margin-top: 8px; font-size: .78rem; color: var(--c); opacity: .85; letter-spacing: .3px; }
+.card .id { position: absolute; right: 12px; top: 10px; font-size: .75rem; color: #5d667c; }
+.card .check { position: absolute; left: 14px; top: 16px; }
+/* glowing border that follows the mouse */
+.card::before, .card.running::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+.card::before { background: radial-gradient(220px circle at var(--mx) var(--my), var(--c), transparent 70%); opacity: 0; transition: opacity .25s; }
+.card:hover::before, .card.selected::before { opacity: 1; }
+.card:hover { box-shadow: 0 10px 30px -14px var(--c); }
+/* running = a light travelling around the edge */
+.card.running::after { background: conic-gradient(from var(--angle), transparent 0 70%, var(--c) 90%, transparent 100%); animation: spin 2.6s linear infinite; }
+/* selected = pulsing glow */
+.card.selected { border-color: var(--c); animation: pulse 2s ease-in-out infinite; }
+
+/* custom checkbox */
+.check { position: relative; display: inline-flex; cursor: pointer; }
+.check input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
+.check .box { width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid #4d566b; background: rgba(255,255,255,.03); transition: all .2s; display: grid; place-items: center; }
+.check input:focus-visible + .box { outline: 2px solid #fff; outline-offset: 2px; }
+.check input:checked + .box, .check input:indeterminate + .box { border-color: var(--c, var(--planned)); background: var(--c, var(--planned)); box-shadow: 0 0 12px var(--c, var(--planned)); }
+.check input:checked + .box::after { content: ''; width: 5px; height: 10px; border: solid #000; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); animation: pop .25s ease; }
+.check input:indeterminate + .box::after { content: ''; width: 10px; height: 2px; background: #000; }
+.check input:disabled + .box { opacity: .35; cursor: default; }
+.col .check { --c: inherit; }
+.col.planned .check { --c: var(--planned); } .col.running .check { --c: var(--running); } .col.done .check { --c: var(--done); }
+.card .check { --c: inherit; }
+.card.planned .check { --c: var(--planned); } .card.running .check { --c: var(--running); } .card.done .check { --c: var(--done); }
+
+@keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes flow { to { background-position: 300% 0; } }
+@keyframes spin { to { --angle: 360deg; } }
+@keyframes pulse { 0%,100% { box-shadow: 0 0 14px -6px var(--c); } 50% { box-shadow: 0 0 26px -2px var(--c); } }
+@keyframes pop { from { transform: rotate(45deg) scale(0); } to { transform: rotate(45deg) translate(-1px, -1px) scale(1); } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
