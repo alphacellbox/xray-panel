@@ -82,7 +82,7 @@ button.danger,.error{color:#ffb4bd;border:1px solid #963448;background:#351421}
 .filter{font:inherit;cursor:pointer;border-radius:8px;padding:7px 10px;color:#a6b7cf;background:#0f1420;border:1px solid #273349}
 .filter b{margin-left:4px;color:var(--accent,#8bbffe)}
 .filter[aria-pressed=true],.filter:hover{border-color:var(--accent,#8bbffe);color:white;background:#15233a}
-.blocker{--accent:#f98b97}.workaround{--accent:#f5ba65}.unfinished{--accent:#ff9c73}
+.blocker{--accent:#f98b97}.workaround{--accent:#f5ba65}
 .idea{--accent:#c8a8ff}.discovery{--accent:#6ae5e0}.missing{--accent:#b7bbc4}
 .filters small{margin-left:auto;color:#91dbc9;font-size:12px}
 .empty{color:#95a2be}

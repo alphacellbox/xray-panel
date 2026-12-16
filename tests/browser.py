@@ -47,6 +47,9 @@ with sync_playwright() as p:
     print('Synthetic browser launching')
     page.goto('http://localhost:5173/',wait_until='domcontentloaded')
 
+    expect(page.locator('button.finished')).to_be_visible()
+    expect(page.locator('button.unfinished')).to_have_count(0)
+
     def approve():
         page.locator('.pending summary').first.click()
         page.get_by_role('button',name='Approve',exact=True).click()

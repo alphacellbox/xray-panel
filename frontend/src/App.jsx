@@ -8,7 +8,7 @@ import Activity from './Activity'
 import Starfield from './Starfield'
 import './App.css'
 
-const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',resolved:'Resolved',unfinished:'Unfinished',idea:'Ideas',discovery:'Discoveries',missing:'Missing',finished:'Finished'}
+const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',resolved:'Resolved',idea:'Ideas',discovery:'Discoveries',missing:'Missing',finished:'Finished'}
 export default function App() {
   const [{ board, selected, error, saving, offline, changing }, publish] = useState({selected:new Set()})
   const [panel] = useState(()=>createPanel(request,publish))
