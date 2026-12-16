@@ -106,11 +106,13 @@ class PanelTest {
         assertTrue(call("list_jobs",Map.of()).isEmpty());
         long job=create();
         assertTrue(panel.history(null,null).getFirst().get("actor").toString().startsWith("Codex-test"));
-        var change=propose("edit_job",Map.of("id",job,"title","stale"));
+        var change=propose("edit_job",Map.of("id",job,"title","Renamed"));
         apply("update_job_status",Map.of("id",job,"status","running"));
-        assertEquals(409,browser("requests/"+change+"/approve"));
+        assertEquals(200,browser("requests/"+change+"/approve"));
+        assertEquals("Renamed",call("list_jobs",Map.of()).at("/0/title").asText());
         undo();
-        assertEquals("planned",call("list_jobs",Map.of()).at("/0/status").asText());
+        assertEquals("Fixture",call("list_jobs",Map.of()).at("/0/title").asText());
+        assertEquals("inprogress",call("list_jobs",Map.of()).at("/0/status").asText());
         assertEquals(409,browser("history/"+latest()+"/undo"));
     }
 
@@ -188,7 +190,7 @@ class PanelTest {
         assertEquals("planned",call("list_jobs",Map.of()).at("/0/status").asText());
     }
 
-    @Test void resolutionDoesNotInvalidateIndependentWorkaroundCorrection() throws Exception {
+    @Test void lastApprovedOutcomeWinsAndUndoPreservesResolution() throws Exception {
         long id=create();
         apply("add_blocker",Map.of("id",id,"text","Missing file"));
         String ref=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
@@ -201,15 +203,33 @@ class PanelTest {
         var resolved=call("list_jobs",Map.of()).at("/0/notes/0");
         assertTrue(resolved.has("resolvedAt"));
         assertEquals(200,browser("requests/"+correct+"/approve"));
-        assertEquals(409,browser("requests/"+competing+"/approve"));
+
         assertEquals(409,browser("requests/"+correct+"/approve"));
         var notes=call("list_jobs",Map.of()).at("/0/notes");
         assertEquals(resolved,notes.get(0));
         assertEquals("partial",notes.at("/1/outcome").asText());
+        assertEquals(200,browser("requests/"+competing+"/approve"));
+        assertEquals("failed",call("list_jobs",Map.of()).at("/0/notes/1/outcome").asText());
         undo();
         var restored=call("list_jobs",Map.of()).at("/0/notes");
         assertEquals(resolved,restored.get(0));
-        assertEquals("successful",restored.at("/1/outcome").asText());
+        assertEquals("partial",restored.at("/1/outcome").asText());
+    }
+
+    @Test void lastApprovalWinsEvenWhenSubmittedFirst() throws Exception {
+        long job=create();
+        long first=propose("update_job_status",Map.of("id",job,"status","blocked"));
+        long delete=propose("delete_job",Map.of("id",job));
+        apply("update_job_status",Map.of("id",job,"status","inprogress"));
+        assertEquals(200,browser("requests/"+first+"/approve"));
+        assertEquals("blocked",call("list_jobs",Map.of()).at("/0/status").asText());
+        assertEquals(409,browser("requests/"+delete+"/approve"));
+        apply("add_blocker",Map.of("id",job,"text","Missing file"));
+        var ref=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
+        long attempt=propose("add_workaround",Map.of("id",job,"blockerId",ref,"text","Try","outcome","partial"));
+        undo();
+        assertEquals(409,browser("requests/"+attempt+"/approve"));
+        assertTrue(call("list_jobs",Map.of()).at("/0/notes").isEmpty());
     }
 
     @Test void attemptsAndExplicitResolution() throws Exception {

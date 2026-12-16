@@ -191,16 +191,6 @@ public class PanelService {
         return rows.getFirst();
     }
 
-    // A resolution edits the blocker only. A correction edits one workaround only.
-    // Keep all other intervening operations (including undo) as conflicts.
-    private boolean onlyBlockersResolvedSince(long job,long project,long base) {
-        return Boolean.TRUE.equals(db.queryForObject("""
-            select exists(select 1 from panel_history where id=? and job_id=? and project_id=?)
-               and not exists(select 1 from panel_history where job_id=? and id>?
-                   and (operation <> 'resolve_blocker' or project_id <> ?))
-            """,Boolean.class,base,job,project,job,base,project));
-    }
-
     @Transactional
     public void decide(long request,boolean approve) {
         selection.lock();
@@ -216,9 +206,22 @@ public class PanelService {
             conflict(op.equals("move_job")); // Legacy requests can only be declined.
             long base=(Long)row.get("base");
             if(id!=null) {
-                if(base!=last(id))
-                    conflict(!op.equals("update_workaround") || !onlyBlockersResolvedSince(id,project,base));
-                conflict(existing(id).getProjectId()!=project);
+                // Apply approved fields to the current job in approval order.
+                // A deletion has no field-level scope and still needs a current snapshot.
+                if(op.equals("delete_job")) conflict(base!=last(id));
+                Job current=jobs.findById(id).orElseThrow(
+                    ()->new ResponseStatusException(HttpStatus.CONFLICT,"Job no longer exists"));
+                conflict(current.getProjectId()!=project);
+                // Undo may have removed a referenced note since this request was made.
+                if(a.has("blockerId") || a.has("workaroundId")) {
+                    boolean attempt=a.has("workaroundId");
+                    String ref=a.get(attempt?"workaroundId":"blockerId").asText();
+                    try {
+                        findNote(current,attempt?"workaround":"blocker",ref);
+                    } catch(IllegalArgumentException missing) {
+                        throw new ResponseStatusException(HttpStatus.CONFLICT,"Note no longer exists");
+                    }
+                }
             }
             if(op.equals("add_idea")) {
                 addIdea(project,a.get("text").asText());
