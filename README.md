@@ -1,0 +1,56 @@
+# X-Ray Panel
+
+A local job board for an AI chat and its owner. Jobs and decisions live in PostgreSQL. MCP proposes changes. The panel shows the proposal and applies it after approval. It does not install OpenCode tool hooks.
+
+## Run on Windows
+
+Use Java 21 or newer, Maven, Node with npm and PostgreSQL. Create a database and a user that can create tables in it. Set DB_URL, DB_USER and DB_PASSWORD in an untracked .env.local file at the project root, one KEY=value per line. Use a JDBC PostgreSQL URL. Back up an existing database first. Spring initializes the panel tables and Hibernate updates the job schema on startup.
+
+Double-click start.cmd. The script checks both port owners, builds the backend when needed, copies the executable into .runtime and installs frontend dependencies when missing. A second launch reuses healthy processes. Stop and start to install backend changes. Use stop.cmd to close the panel. PostgreSQL runs separately.
+
+| Component | Local address | What it does |
+| --- | --- | --- |
+| Vite / React | http://localhost:5173 | Dashboard, selections, approvals and history |
+| Spring Boot | http://127.0.0.1:8090/api/health | Checks the application and database revision |
+| MCP | http://127.0.0.1:8090/mcp | Streamable HTTP with JSON responses |
+| PostgreSQL | Configured by DB_URL | Stores jobs, selection, proposals and snapshots |
+
+## Connect and use
+
+Register once in Codex with `codex mcp add xray-panel --url http://127.0.0.1:8090/mcp`. Use the same URL as a remote MCP entry in OpenCode. Refresh tool discovery in existing chats after an update.
+
+1. Discuss the plan in chat. Ask the assistant to propose a job.
+2. Expand the pending request in the panel. Check the client label, target, and proposed content. Approve or decline. An outdated proposal must be declined and recreated. A pending request changes no job.
+3. Select cards or all visible cards in a column. Other filtered-out selections are preserved. Wait for **Synced**. If another tab saved first, inspect its choices and choose again.
+4. Ask the assistant to read your selected jobs. Selection is shared by all clients of this installation.
+5. Open **Details** to read the plan and notes. Filter by blockers, workarounds, unfinished work, ideas, coverage discoveries or missing evidence. Counts refer to distinct jobs with each type. A workaround references a blocker ID on that same job. Notes are observations, not a claim that a blocker is resolved.
+6. Open **History & undo** for approved actions, their before/after snapshots, and undo records. Undo the latest eligible change per job. Undoing a creation removes the job. Deletion preserves a recoverable snapshot. A restored job only regains its old checkmark if the selection has not changed in the meantime. Undo is recorded, with no redo. Earlier edits cannot be rolled back over newer changes.
+
+## Integration contract
+
+- Direct reads are list_jobs, get_selected_jobs and get_request. Request status is pending, approved or rejected. A successful create request receives a job ID upon approval.
+- create_job, edit_job, delete_job, update_job_status, clear_selection and add_job_note queue proposals. Each response includes a requestId. Use get_request with that id. Do not repeat a pending change. An accepted change can make a different request for the same job stale.
+- add_job_note accepts id, kind and text. Kinds are blocker, workaround, unfinished, idea, discovery and missing. Workarounds require a string blockerId from the job's notes.
+- GET /api/board returns revision, version, jobs and pending requests. GET /api/board?since=N returns 204 when unchanged. A changed board still returns the complete snapshot. History loads separately in pages of 30.
+- PUT /api/selection requires ids and version from the latest board. A stale version returns 409. A single transaction locks the panel state row. Browser writes require a permitted local Origin and X-Panel-Action header. The previous unversioned selection write is intentionally rejected.
+- Each initialized MCP client receives a session ID. History displays the supplied client name and a short session identifier, or an unknown label when unavailable. These are self-reported, not authenticated model identities. No approval tool is exposed through MCP.
+- This is a trusted single-user localhost application. Origin and header checks separate browser actions from MCP operations. They cannot authenticate a human against an arbitrary local program that can send HTTP headers. Do not forward the service publicly. Plans and historical snapshots remain in the database even after a job is removed.
+- Existing jobs have no reconstructed history. History begins with the first approved change after the update.
+
+## Tests
+
+Run `node --test tests/selection.test.mjs` and `powershell -NoProfile -File tests/lifecycle.ps1` from the root. In frontend run `npm ci`, `npm run lint` and `npm run build`.
+
+The backend tests are opt-in. They need a **disposable** PostgreSQL server listening only on 127.0.0.1 port 55948, database xray_panel_test, user paneltest, password test-only, with permission to create a fresh schema. Each run uses its own generated schema. Keep the test server separate from production. In PowerShell set the following for the current shell and run from backend.
+
+```powershell
+$env:PANEL_TEST_POSTGRES = '1'
+$env:PANEL_BROWSER_TEST = '1'
+mvn test
+```
+
+The browser test needs Python Playwright and Chromium. It uses a visible window, built frontend assets and the random-port Spring test application. Playwright intercepts the test page's API requests and forwards them to this test instance. The live no-write check is separate. Stop the disposable database after testing.
+
+## Recovery
+
+Keep database backups outside version control. To return to the original version, stop the panel, preserve current data, then use the original source at d51e252 in a separate checkout with a separate database restored from a pre-update dump. Do not restore over current data. Remove the Codex registration only if desired with `codex mcp remove xray-panel`.

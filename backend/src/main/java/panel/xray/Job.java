@@ -33,6 +33,13 @@ public class Job {
 
     private Instant selectedAt;
 
+    @Column(nullable=false, columnDefinition="text default '[]'")
+    private String notes = "[]";
+
+    @com.fasterxml.jackson.annotation.JsonRawValue
+    public String getNotes() { return notes; }
+    public void setNotes(String notes) { this.notes = notes; }
+
     public boolean isSelected() { return selected; }
     public Instant getSelectedAt() { return selectedAt; }
 

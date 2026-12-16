@@ -38,28 +38,6 @@ button.ghost.active { border-color: var(--done); color: var(--done); box-shadow:
 .pill { margin-left: auto; padding: 2px 10px; border-radius: 999px; font-size: .8rem; color: var(--c); border: 1px solid var(--c); box-shadow: 0 0 10px -4px var(--c); }
 .empty { text-align: center; color: #4d566b; padding: 22px 0; font-size: .9rem; }
 
-/* cards */
-.card { --c: var(--planned); --mx: 50%; --my: 50%; position: relative; margin-bottom: 12px; padding: 14px 14px 14px 46px; border-radius: 14px; cursor: pointer;
-  background: rgba(14, 16, 24, .72); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,.07); transition: box-shadow .3s, border-color .3s; }
-.card.running { --c: var(--running); }
-.card.done { --c: var(--done); }
-.card h3 { margin: 0 0 4px; font-size: 1rem; }
-.card p { margin: 0; color: #a9b2c6; white-space: pre-wrap; font-size: .92rem; line-height: 1.45; }
-.card .ticked { display: block; overflow: hidden; margin-top: 8px; font-size: .78rem; color: var(--c); opacity: .85; letter-spacing: .3px; }
-.card .id { position: absolute; right: 12px; top: 10px; font-size: .75rem; color: #5d667c; }
-.card .check { position: absolute; left: 14px; top: 16px; }
-/* glowing border that follows the mouse */
-.card::before, .card.running::after { content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none;
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor;
-  mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
-.card::before { background: radial-gradient(220px circle at var(--mx) var(--my), var(--c), transparent 70%); opacity: 0; transition: opacity .25s; }
-.card:hover::before, .card.selected::before { opacity: 1; }
-.card:hover { box-shadow: 0 10px 30px -14px var(--c); }
-/* running = a light travelling around the edge */
-.card.running::after { background: conic-gradient(from var(--angle), transparent 0 70%, var(--c) 90%, transparent 100%); animation: spin 2.6s linear infinite; }
-/* selected = pulsing glow */
-.card.selected { border-color: var(--c); animation: pulse 2s ease-in-out infinite; }
-
 /* custom checkbox */
 .check { position: relative; display: inline-flex; cursor: pointer; }
 .check input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
@@ -71,9 +49,6 @@ button.ghost.active { border-color: var(--done); color: var(--done); box-shadow:
 .check input:disabled + .box { opacity: .35; cursor: default; }
 .col .check { --c: inherit; }
 .col.planned .check { --c: var(--planned); } .col.running .check { --c: var(--running); } .col.done .check { --c: var(--done); }
-.card .check { --c: inherit; }
-.card.planned .check { --c: var(--planned); } .card.running .check { --c: var(--running); } .card.done .check { --c: var(--done); }
-
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes flow { to { background-position: 300% 0; } }
 @keyframes spin { to { --angle: 360deg; } }
@@ -83,3 +58,43 @@ button.ghost.active { border-color: var(--done); color: var(--done); box-shadow:
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+.col,.job-card,.activity,.compare>div{min-width:0}
+.toolbar,.filters,.activity-head,.actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.activity{background:#0e1420eb;border:1px solid #283447;padding:10px 14px;border-radius:14px}
+.activity-head{justify-content:space-between;font-size:.87rem;color:#8edec2}
+.activity .waiting{color:#ffd18c}
+.activity p,.entry{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.5}
+.entry{border-top:1px solid #293548;padding:12px 0;font-size:.87rem}
+.entry strong,.entry small,.entry b{display:block;margin:4px 0}
+.entry b{color:#a0b7db}
+.entry summary{cursor:pointer;color:#e7efff}
+.entry small,.history>p{color:#9caec6;font-size:.8rem}
+.pending summary{color:#ffcf8c}
+.history{max-height:55vh;overflow:auto;padding-right:10px}
+.compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(250px,100%),1fr));gap:12px}
+.compare>div{background:#121c2b;padding:12px;border-radius:8px;margin-bottom:12px}
+button:disabled{opacity:.52;cursor:default}
+button.accept{color:#98f5c4;border-color:#277958}
+button.danger,.error{color:#ffb4bd;border:1px solid #963448;background:#351421}
+.error{border-radius:10px;padding:12px;animation:rise .25s ease}
+.filters{margin:17px 0;font-size:.8rem}
+.filter{font:inherit;cursor:pointer;border-radius:8px;padding:7px 10px;color:#a6b7cf;background:#0f1420;border:1px solid #273349}
+.filter b{margin-left:4px;color:var(--accent,#8bbffe)}
+.filter[aria-pressed=true],.filter:hover{border-color:var(--accent,#8bbffe);color:white;background:#15233a}
+.blocker{--accent:#f98b97}.workaround{--accent:#f5ba65}.unfinished{--accent:#ff9c73}
+.idea{--accent:#c8a8ff}.discovery{--accent:#6ae5e0}.missing{--accent:#b7bbc4}
+.filters small{margin-left:auto;color:#91dbc9;font-size:12px}
+.empty{color:#95a2be}
+.job-card+.job-card{margin-top:10px}
+.job-card .job-card__index,.job-card .job-card__date,.job-card__note-head time{color:#a2b2c9}
+.job-card__heading p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.job-card .job-card__status{color:var(--c);background:var(--c)}
+.job-card .job-card__meta{flex-wrap:wrap}
+.job-card .job-card__check input{width:18px;height:18px;cursor:pointer}
+.job-card .job-card__check input:focus-visible+span{outline:2px solid white;outline-offset:3px}
+.job-card .job-card__expand{font:inherit;font-size:13px;color:#9ec5ff}
+.job-card .job-card__details{cursor:text;padding-left:0}
+.job-card__notes small{overflow-wrap:anywhere}
+.job-card .job-card__note-head{flex-wrap:wrap}
+.job-card.is-selected{box-shadow:inset 3px 0 var(--c)}
+@media(max-width:600px){main{padding:16px 12px}.col{padding:10px}.toolbar{font-size:.8rem}}

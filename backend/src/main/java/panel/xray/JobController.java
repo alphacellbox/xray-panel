@@ -1,33 +1,67 @@
 package panel.xray;
 
-import java.util.List;
+import java.util.*;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.http.*;
+import org.springframework.web.server.ResponseStatusException;
 
-/**
- * Web API used by the panel page. It is read-only for jobs: jobs can only be created,
- * changed or deleted through MCP. The page may only save which jobs are selected.
- */
+/** Local browser API. MCP can propose changes but has no approval or undo tool. */
 @RestController
 @RequestMapping("/api")
-@CrossOrigin(origins = {"http://localhost:5173", "http://127.0.0.1:5173"}, methods = {RequestMethod.GET, RequestMethod.PUT})
+@CrossOrigin(origins={"http://localhost:5173","http://127.0.0.1:5173"},
+    methods={RequestMethod.GET,RequestMethod.PUT,RequestMethod.POST})
 public class JobController {
-
-    public record SelectionInput(List<Long> ids) {}
-
-    private final JobRepository repo;
+    public record SelectionInput(List<Long> ids,Long version) {}
+    private final JobRepository jobs;
     private final SelectionService selection;
+    private final PanelService panel;
 
-    public JobController(JobRepository repo, SelectionService selection) {
-        this.repo = repo;
-        this.selection = selection;
+    public JobController(JobRepository jobs,SelectionService selection,PanelService panel){
+        this.jobs=jobs;this.selection=selection;this.panel=panel;
     }
 
+    @GetMapping("/health")
+    public Map<String,Object> health(){
+        return Map.of("app","xray-panel","revision",selection.revision());
+    }
     @GetMapping("/jobs")
-    public List<Job> list() { return repo.findAllByOrderByIdDesc(); }
-
+    public List<Job> list(){return jobs.findAllByOrderByIdDesc();}
     @GetMapping("/selection")
-    public List<Long> selection() { return selection.ids(); }
+    public List<Long> selection(){return selection.ids();}
+    @GetMapping("/board")
+    public ResponseEntity<Map<String,Object>> board(@RequestParam(required=false) Long since){
+        var result=panel.board(since);
+        return result==null?ResponseEntity.noContent().build():ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
+    }
+    @GetMapping("/history")
+    public List<Map<String,Object>> history(@RequestParam(required=false) Long before){
+        return panel.history(before);
+    }
+
+    private void browser(String origin,String header){
+        if(!Set.of("http://localhost:5173","http://127.0.0.1:5173").contains(origin)||!"panel".equals(header))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN);
+    }
 
     @PutMapping("/selection")
-    public List<Long> setSelection(@RequestBody SelectionInput in) { return selection.set(in.ids()); }
+    public Map<String,Object> setSelection(@RequestBody SelectionInput input,@RequestHeader("Origin") String origin,
+            @RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        return selection.set(input.ids(),input.version());
+    }
+
+    @PostMapping("/requests/{id}/{action}")
+    public void decide(@PathVariable long id,@PathVariable String action,@RequestHeader("Origin") String origin,
+            @RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        if(!Set.of("approve","reject").contains(action))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
+        panel.decide(id,"approve".equals(action));
+    }
+
+    @PostMapping("/history/{id}/undo")
+    public void undo(@PathVariable long id,@RequestHeader("Origin") String origin,
+            @RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        panel.undo(id);
+    }
 }

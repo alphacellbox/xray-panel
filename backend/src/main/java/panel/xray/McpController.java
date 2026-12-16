@@ -18,8 +18,14 @@ public class McpController {
     private final ObjectMapper om;
 
     private final SelectionService selection;
+    private final PanelService panel;
+    private final java.util.Map<String,String> clients=java.util.Collections.synchronizedMap(
+        new java.util.LinkedHashMap<>() {
+            protected boolean removeEldestEntry(java.util.Map.Entry<String,String> e){return size()>512;}
+        });
 
-    public McpController(JobRepository repo, ObjectMapper om, SelectionService selection) {
+    public McpController(JobRepository repo, ObjectMapper om, SelectionService selection,PanelService panel) {
+        this.panel=panel;
         this.repo = repo;
         this.om = om;
         this.selection = selection;
@@ -31,7 +37,8 @@ public class McpController {
     }
 
     @PostMapping(produces = MediaType.APPLICATION_JSON_VALUE)
-    public ResponseEntity<JsonNode> handle(@RequestBody JsonNode req) {
+    public ResponseEntity<JsonNode> handle(@RequestBody JsonNode req,
+            @RequestHeader(value="Mcp-Session-Id",required=false) String session) {
         JsonNode idNode = req.get("id");
         String method = req.path("method").asText("");
         if (idNode == null || method.startsWith("notifications/")) {
@@ -40,12 +47,17 @@ public class McpController {
         ObjectNode res = om.createObjectNode();
         res.put("jsonrpc", "2.0");
         res.set("id", idNode);
+        if(method.equals("initialize")){
+            String name=req.at("/params/clientInfo/name").asText("MCP").replaceAll("[^a-zA-Z0-9._ -]","").strip();
+            session=java.util.UUID.randomUUID().toString();
+            clients.put(session,(name.isBlank()?"MCP":name.substring(0,Math.min(64,name.length())))+" · "+session.substring(0,8));
+        }
         try {
             res.set("result", switch (method) {
                 case "initialize" -> initialize(req.path("params"));
                 case "ping" -> om.createObjectNode();
                 case "tools/list" -> toolsList();
-                case "tools/call" -> toolsCall(req.path("params"));
+                case "tools/call" -> toolsCall(req.path("params"),clients.getOrDefault(session,"MCP · unknown client"));
                 default -> throw new IllegalArgumentException("Unknown method: " + method);
             });
         } catch (IllegalArgumentException e) {
@@ -53,7 +65,14 @@ public class McpController {
             err.put("code", -32601);
             err.put("message", e.getMessage());
         }
+        if(method.equals("initialize"))return ResponseEntity.ok().header("Mcp-Session-Id",session).body(res);
         return ResponseEntity.ok(res);
+    }
+
+    @DeleteMapping
+    public ResponseEntity<Void> disconnect(@RequestHeader("Mcp-Session-Id") String id){
+        clients.remove(id);
+        return ResponseEntity.noContent().build();
     }
 
     private ObjectNode initialize(JsonNode params) {
@@ -69,7 +88,8 @@ public class McpController {
     private ObjectNode tool(ArrayNode arr, String name, String desc, String propsJson, String... required) {
         ObjectNode t = arr.addObject();
         t.put("name", name);
-        t.put("description", desc);
+        t.put("description", java.util.Set.of("get_selected_jobs","list_jobs","get_request").contains(name)
+            ?desc:desc+" Requests a change only. The owner must approve it in the panel. Never report a pending request as applied.");
         try {
             ObjectNode schema = t.putObject("inputSchema");
             schema.put("type", "object");
@@ -95,14 +115,18 @@ public class McpController {
                 "{\"id\":{\"type\":\"integer\"},\"status\":" + st + "}", "id", "status");
         tool(a, "get_selected_jobs", "Get the jobs the user ticked on the panel page right now. Returns selectionChangedAt (when the selection last changed), count, and the full jobs, each with selectedAt (when it was ticked).", "{}");
         tool(a, "clear_selection", "Untick all jobs on the panel. Only call when the user asks.", "{}");
-        tool(a, "delete_job", "Permanently delete a job. Only call when the user explicitly tells you to delete that job.",
+        tool(a, "delete_job", "Remove a job with undo history. Only call when the user explicitly tells you to delete that job.",
                 "{\"id\":{\"type\":\"integer\"}}", "id");
         tool(a, "edit_job", "Change a job's title and/or plan.",
                 "{\"id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"}}", "id");
+        tool(a,"add_job_note","Record a job note. For a workaround supply the blockerId string from the same job.",
+            "{\"id\":{\"type\":\"integer\"},\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"unfinished\",\"idea\",\"discovery\",\"missing\"]},\"text\":{\"type\":\"string\"},\"blockerId\":{\"type\":\"string\"}}","id","kind","text");
+        tool(a,"get_request","Check whether a change was approved, rejected or is still pending.",
+            "{\"id\":{\"type\":\"integer\"}}","id");
         return r;
     }
 
-    private ObjectNode toolsCall(JsonNode params) {
+    private ObjectNode toolsCall(JsonNode params,String actor) {
         String name = params.path("name").asText("");
         JsonNode a = params.path("arguments");
         try {
@@ -116,38 +140,8 @@ public class McpController {
                     yield all;
                 }
                 case "get_selected_jobs" -> selection.snapshot();
-                case "clear_selection" -> java.util.Map.of("cleared", selection.clear());
-                case "delete_job" -> {
-                    Job j = find(a);
-                    repo.delete(j);
-                    yield java.util.Map.of("deleted", j.getId(), "title", j.getTitle());
-                }
-                case "create_job" -> {
-                    String title = need(a, "title");
-                    String plan = need(a, "plan");
-                    if (title.length() > 200) throw new IllegalArgumentException("title is longer than 200 characters");
-                    Job j = new Job();
-                    j.setTitle(title);
-                    j.setPlan(plan);
-                    if (a.hasNonNull("status")) j.setStatus(Job.Status.valueOf(a.get("status").asText()));
-                    yield repo.save(j);
-                }
-                case "update_job_status" -> {
-                    Job j = find(a);
-                    j.setStatus(Job.Status.valueOf(need(a, "status")));
-                    yield repo.save(j);
-                }
-                case "edit_job" -> {
-                    Job j = find(a);
-                    if (a.hasNonNull("title")) {
-                        String t = need(a, "title");
-                        if (t.length() > 200) throw new IllegalArgumentException("title is longer than 200 characters");
-                        j.setTitle(t);
-                    }
-                    if (a.hasNonNull("plan")) j.setPlan(need(a, "plan"));
-                    yield repo.save(j);
-                }
-                default -> throw new IllegalArgumentException("Unknown tool: " + name);
+                case "get_request" -> panel.request(PanelService.number(a,"id"));
+                default -> panel.propose(name,a,actor);
             };
             return content(om.writerWithDefaultPrettyPrinter().writeValueAsString(out), false);
         } catch (IllegalArgumentException e) {
@@ -155,18 +149,6 @@ public class McpController {
         } catch (Exception e) {
             return content("Error: " + e.getClass().getSimpleName(), true);
         }
-    }
-
-    private Job find(JsonNode a) {
-        if (!a.hasNonNull("id")) throw new IllegalArgumentException("id is required");
-        return repo.findById(a.get("id").asLong())
-                .orElseThrow(() -> new IllegalArgumentException("No job with id " + a.get("id").asLong()));
-    }
-
-    private String need(JsonNode a, String k) {
-        String v = a.path(k).asText("").trim();
-        if (v.isEmpty()) throw new IllegalArgumentException(k + " is required");
-        return v;
     }
 
     private ObjectNode content(String text, boolean isError) {

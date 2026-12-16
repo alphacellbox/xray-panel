@@ -14,6 +14,8 @@ public interface JobRepository extends JpaRepository<Job, Long> {
 
     List<Job> findBySelectedTrueOrderByIdDesc();
 
+    long countByIdIn(Collection<Long> ids);
+
     // Bulk updates on purpose: they do not touch updatedAt, a selection is not an edit of the job.
     @Transactional
     @Modifying(clearAutomatically = true)

@@ -1,0 +1,92 @@
+"""Run only from PanelTest with its synthetic PostgreSQL schema and random HTTP port."""
+from pathlib import Path
+import sys, json, urllib.request
+from playwright.sync_api import sync_playwright, expect
+
+port = int(sys.argv[1])
+assert port not in [5173,8090] and port>1024
+base = f'http://127.0.0.1:{port}'
+dist = Path(__file__).resolve().parents[1]/'frontend'/'dist'
+def mcp(name,args):
+    body=dict(jsonrpc="2.0",id=1,method="tools/call",params=dict(name=name,arguments=args))
+    req=urllib.request.Request(base+'/mcp',json.dumps(body).encode(),{'Content-Type':'application/json'})
+    with urllib.request.urlopen(req,timeout=6) as response:
+        result=json.load(response)['result']
+    assert not result['isError']
+    return json.loads(result['content'][0]['text'])
+
+with sync_playwright() as p:
+    browser=p.chromium.launch(headless=False,args=['--window-position=20,20'])
+    page=browser.new_page(viewport={'width':1250,'height':860},reduced_motion='reduce')
+    page.set_default_timeout(15000)
+    errors=[]
+    page.on('pageerror',lambda error: (print('page error',str(error)[:160]),errors.append(str(error))))
+    page.on('console',lambda m:print(m.type,m.text[:170]) if m.type=='error' else None)
+    page.on('response',lambda r:print('response',r.url[:100],r.status))
+    page.on('requestfailed',lambda r:errors.append((r.url[:100],r.failure)))
+    def intercept(route):
+        url=route.request.url
+        # Serve the browser and API on one intercepted origin. Forward only
+        # synthetic requests to the random-port Spring test server.
+        if url.startswith('http://localhost:5173/api/'):
+            headers={**route.request.headers,'origin':'http://localhost:5173'}
+            response=route.fetch(url=base+url.split('5173')[1],headers=headers,timeout=5000)
+            return route.fulfill(response=response)
+        if url.startswith('http://localhost:5173/'):
+            path=(dist/(url.split('5173/')[1] or 'index.html')).resolve()
+            if path.is_relative_to(dist) and path.is_file():
+                if path.suffix=='.js':
+                    bundle=path.read_text(encoding='utf-8').replace('http://127.0.0.1:8090/api','http://localhost:5173/api')
+                    return route.fulfill(body=bundle,content_type='application/javascript')
+                return route.fulfill(path=path)
+        route.abort()
+    page.route('**/*',intercept)
+    page.on('dialog',lambda d:d.accept())
+    pending=mcp('create_job',dict(title='Synthetic job',plan='Review the fixture. '+('text '*50)))
+    assert pending['status']=='pending' and mcp('list_jobs',{})==[]
+    print('Synthetic browser launching')
+    page.goto('http://localhost:5173/',wait_until='domcontentloaded')
+
+    def approve():
+        page.locator('.pending summary').first.click()
+        page.get_by_role('button',name='Approve',exact=True).click()
+        expect(page.locator('.pending')).to_have_count(0)
+    approve()
+    job=mcp('get_request',dict(id=pending['requestId']))['jobId']
+    expect(page.locator('article')).to_have_count(1)
+    page.locator('article h3').click()
+    expect(page.get_by_text('✓ Synced',exact=True)).to_be_visible()
+    assert mcp('get_selected_jobs',{})['jobs'][0]['id']==job
+    print('browser approval and MCP selection passed')
+    mcp('add_job_note',dict(id=job,kind='idea',text='Synthetic insight'))
+    approve()
+    page.locator('button.idea').click()
+    page.locator('.job-card__expand').click()
+    expect(page.get_by_text('Synthetic insight')).to_be_visible()
+    expect(page.locator('.job-card__detail-text')).to_be_visible()
+    for width in (1250,360):
+        page.set_viewport_size(dict(width=width,height=820))
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    print('notes, plan and layout passed')
+    page.locator('button.blocker').click()
+    expect(page.locator('article')).to_have_count(0)
+    page.get_by_role('button',name='All jobs',exact=False).click()
+    mcp('delete_job',dict(id=job))
+    approve()
+    assert mcp('list_jobs',{})==[]
+    page.get_by_text('History & undo',exact=False).click()
+    page.locator('.history summary').first.click()
+    page.get_by_role('button',name='Undo change').first.click()
+    expect(page.locator('article')).to_have_count(1)
+    assert mcp('get_selected_jobs',{})['count']==1
+    assert not errors,errors
+    print('delete and undo passed')
+    refused=mcp('edit_job',dict(id=job,title='Declined'))
+    page.locator('.pending summary').first.click()
+    page.get_by_role('button',name='Decline',exact=True).click()
+    expect(page.locator('.pending')).to_have_count(0)
+    assert mcp('get_request',dict(id=refused['requestId']))['state']=='rejected'
+    assert mcp('list_jobs',{})[0]['title']=='Synthetic job'
+    assert not errors,errors
+    print('decline passed')
+    browser.close()
