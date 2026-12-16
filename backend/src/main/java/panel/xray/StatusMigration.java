@@ -9,7 +9,8 @@ import org.springframework.transaction.annotation.Transactional;
 @Component
 class StatusMigration implements ApplicationRunner {
     private final JdbcTemplate db;
-    StatusMigration(JdbcTemplate db) { this.db=db; }
+    private final PanelService panel;
+    StatusMigration(JdbcTemplate db,PanelService panel) { this.db=db; this.panel=panel; }
 
     @Transactional
     public void run(ApplicationArguments ignored) {
@@ -23,5 +24,6 @@ class StatusMigration implements ApplicationRunner {
                 add constraint jobs_status_check check (status in ('planned','running','blocked','done'))
                 """);
         }
+        panel.repairBlockedJobs();
     }
 }

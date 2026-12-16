@@ -10,6 +10,7 @@ import org.springframework.data.repository.query.Param;
 import org.springframework.transaction.annotation.Transactional;
 
 public interface JobRepository extends JpaRepository<Job, Long> {
+    List<Job> findByStatus(Job.Status status);
     List<Job> findByProjectIdOrderByIdDesc(long projectId);
 
     List<Job> findByProjectIdAndSelectedTrueOrderByIdDesc(long projectId);

@@ -118,10 +118,10 @@ public class McpController {
             "{\"text\":{\"type\":\"string\",\"maxLength\":500}}","text");
         tool(a, "list_jobs", "List jobs in the X-Ray panel, newest first. Optional status filter.",
                 "{\"status\":" + st + "}");
-        tool(a, "create_job", "Save a new job in the panel. Only call after the user approved it. Default status is planned.",
+        tool(a, "create_job", "Save a new job in the panel. Only call after the user approved it. Default status is planned. A new job has no blockers, so blocked becomes inprogress.",
                 "{\"title\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"},\"status\":" + st + "}",
                 "title", "plan");
-        tool(a, "update_job_status", "Change a job's status (planned, inprogress, blocked or done).",
+        tool(a, "update_job_status", "Change a job's status (planned, inprogress, blocked or done). Blocked requires an open blocker or falls back to inprogress.",
                 "{\"id\":{\"type\":\"integer\"},\"status\":" + st + "}", "id", "status");
         tool(a, "get_selected_jobs", "Get the jobs the user ticked on the panel page right now. Returns selectionChangedAt (when the selection last changed), count, and the full jobs, each with selectedAt (when it was ticked).", "{}");
         tool(a, "clear_selection", "Untick all jobs on the panel. Only call when the user asks.", "{}");
@@ -138,7 +138,7 @@ public class McpController {
             job+"\"text\":"+str+",\"blockerId\":"+str+",\"outcome\":"+outcome+"}","id","text","blockerId","outcome");
         tool(a,"update_workaround","Set a workaround outcome using the workaround note ID on this job.",
             job+"\"workaroundId\":"+str+",\"outcome\":"+outcome+"}","id","workaroundId","outcome");
-        tool(a,"resolve_blocker","Resolve one blocker with an explanation. Use the blocker note ID from list_jobs.",
+        tool(a,"resolve_blocker","Resolve one blocker with an explanation. Resolving the last open blocker returns blocked jobs to inprogress. Use the blocker note ID from list_jobs.",
             job+"\"blockerId\":"+str+",\"resolution\":"+str+"}","id","blockerId","resolution");
         tool(a,"add_job_note","Record a job note. Workarounds require blockerId and outcome.",
             job+"\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"unfinished\",\"discovery\",\"missing\"]},\"text\":"+str+",\"blockerId\":"+str+",\"outcome\":"+outcome+"}","id","kind","text");

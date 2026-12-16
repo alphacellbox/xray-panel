@@ -138,7 +138,7 @@ main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
 .attempt{position:relative;margin-left:5px;padding:6px 0 2px 30px}
 .attempt:before,.attempt:after{content:'';position:absolute;top:0;left:0;border-left:1.5px solid #76859e;height:100%}
 .attempt:after{height:15px;width:12px;border-bottom:1.5px solid #76859e}
-.attempt:not(:has(~ .attempt)):before{display:none}
+.attempt:not(:has(~ .attempt, ~ .resolution)):before{display:none}
 .attempt-dot{position:absolute;top:10px;left:16px;width:10px;height:10px;border-radius:50%;background:currentColor;box-shadow:inset 0 2px 3px #ffffff50,0 0 8px color-mix(in srgb,currentColor 22%,transparent)}
 .attempt.unknown{color:#a8b5c9}
 .attempt-text{color:#e0e8f7;white-space:pre-wrap}
@@ -147,8 +147,22 @@ main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
 .attempt.failed .attempt-text span{color:#ff8698}
 .attempt.partial .attempt-text span{color:#ffd174}
 .attempt.successful .attempt-text span{color:#60e4a7}
-.problem .resolution{margin-top:10px;border-top:1px solid #355448;padding-top:8px;color:#65e6ae;font-size:11px}
+.problem .resolution{position:relative;margin-left:5px;padding:6px 0 0 30px;color:#65e6ae;font-size:12px}
+.problem .resolution:before{content:"";position:absolute;top:0;left:0;height:15px;width:12px;border:solid #76859e;border-width:0 0 1.5px 1.5px}
+.problem .resolution p{margin:3px 0 0;white-space:pre-wrap}
+.blocker-tree .problem{border-left:3px solid #ff8597}
+.blocker-tree .problem:has(.resolution){border-left-color:#60e4a7}
+.blocker-state .was-open,.job-card .problem .outcome-trail,.status-help{color:#a5b6ce;font-size:11px}
+.status-help{margin:0 0 10px}
+.job-card .problem .outcome-trail{display:block}
+.col.blocked.drop-unavailable{border-style:dashed}
+.col.blocked .drop-reason{font-size:12px;color:#ffabb6;margin:0 0 8px}
 .filter.resolved{--accent:var(--done)}
 .job-card :is(.open,.failed){color:#ff8698}
 .job-card :is(.resolved,.successful){color:#60e4a7}
 .job-card .partial{color:#ffd174}
+
+.filter[aria-pressed=true]{box-shadow:inset 0 -2px var(--accent,#8bbffe);background:color-mix(in srgb,var(--accent,#8bbffe) 14%,#0f1420)}
+.match-summary{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;font-size:13px;color:#b2c2dc;margin:-3px 0 16px}
+.match-summary strong{color:#ecf5ff}
+.match-summary button{color:#9ccaff;background:none;border:0;text-decoration:underline;cursor:pointer;font:inherit}

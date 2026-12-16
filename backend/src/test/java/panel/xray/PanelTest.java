@@ -180,6 +180,7 @@ class PanelTest {
         db.execute("alter table jobs add constraint jobs_status_check check(status in ('planned','running','done'))");
         statusMigration.run(null);
         statusMigration.run(null);
+        apply("add_blocker",Map.of("id",id,"text","Needs file"));
         long revision=selection.revision();
         var fields=mapper.createObjectNode().put("status","blocked");
         panel.ownerAction(1,id,revision,"update_job_status",fields);
@@ -208,6 +209,7 @@ class PanelTest {
         var notes=call("list_jobs",Map.of()).at("/0/notes");
         assertEquals(resolved,notes.get(0));
         assertEquals("partial",notes.at("/1/outcome").asText());
+        assertEquals("successful",notes.at("/1/previousOutcomes/0").asText());
         assertEquals(200,browser("requests/"+competing+"/approve"));
         assertEquals("failed",call("list_jobs",Map.of()).at("/0/notes/1/outcome").asText());
         undo();
@@ -218,6 +220,7 @@ class PanelTest {
 
     @Test void lastApprovalWinsEvenWhenSubmittedFirst() throws Exception {
         long job=create();
+        apply("add_blocker",Map.of("id",job,"text","Initial blocker"));
         long first=propose("update_job_status",Map.of("id",job,"status","blocked"));
         long delete=propose("delete_job",Map.of("id",job));
         apply("update_job_status",Map.of("id",job,"status","inprogress"));
@@ -225,11 +228,61 @@ class PanelTest {
         assertEquals("blocked",call("list_jobs",Map.of()).at("/0/status").asText());
         assertEquals(409,browser("requests/"+delete+"/approve"));
         apply("add_blocker",Map.of("id",job,"text","Missing file"));
-        var ref=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
+        var ref=call("list_jobs",Map.of()).at("/0/notes/1/id").asText();
         long attempt=propose("add_workaround",Map.of("id",job,"blockerId",ref,"text","Try","outcome","partial"));
         undo();
         assertEquals(409,browser("requests/"+attempt+"/approve"));
-        assertTrue(call("list_jobs",Map.of()).at("/0/notes").isEmpty());
+        assertEquals(1,call("list_jobs",Map.of()).at("/0/notes").size());
+    }
+
+    @Test void repairKeepsNotesIsAuditedAndRunsOnlyOnce() throws Exception {
+        long id=create();
+        apply("add_blocker",Map.of("id",id,"text","Missing file"));
+        String ref=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
+        apply("resolve_blocker",Map.of("id",id,"blockerId",ref,"resolution","Fixed"));
+        var notes=call("list_jobs",Map.of()).at("/0/notes");
+        db.update("update jobs set status='blocked' where id=?",id);
+        statusMigration.run(null);
+        long revision=selection.revision();
+        statusMigration.run(null);
+        assertEquals(revision,selection.revision());
+        assertEquals("inprogress",call("list_jobs",Map.of()).at("/0/status").asText());
+        assertEquals(notes,call("list_jobs",Map.of()).at("/0/notes"));
+        assertEquals("return_to_progress",panel.history(null,1L).getFirst().get("operation"));
+        assertEquals(false,panel.history(null,1L).getFirst().get("canUndo"));
+    }
+
+    @Test void blockedRequiresAnOpenBlocker() throws Exception {
+        long id=apply("create_job",Map.of("title","Test","plan","Test","status","blocked"));
+        assertEquals("inprogress",call("list_jobs",Map.of()).at("/0/status").asText());
+        panel.ownerAction(1,id,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","blocked"));
+        assertTrue(call("list_jobs",Map.of("status","blocked")).isEmpty());
+        apply("update_job_status",Map.of("id",id,"status","blocked"));
+        assertEquals("inprogress",call("list_jobs",Map.of()).at("/0/status").asText());
+    }
+
+    @Test void lastOpenBlockerControlsReturnAndUndo() throws Exception {
+        long id=create();
+        apply("add_blocker",Map.of("id",id,"text","Missing file"));
+        apply("add_blocker",Map.of("id",id,"text","Access"));
+        var n=call("list_jobs",Map.of()).at("/0/notes");
+        String a=n.at("/0/id").asText(),b=n.at("/1/id").asText();
+        apply("update_job_status",Map.of("id",id,"status","blocked"));
+        apply("add_workaround",Map.of("id",id,"blockerId",a,"text","Sample","outcome","partial"));
+        apply("resolve_blocker",Map.of("id",id,"blockerId",a,"resolution","File received"));
+        var first=call("list_jobs",Map.of()).get(0);
+        assertEquals("blocked",first.get("status").asText());
+        assertFalse(first.at("/notes/1").has("resolvedAt"));
+        apply("resolve_blocker",Map.of("id",id,"blockerId",b,"resolution","Direct fix"));
+        var second=call("list_jobs",Map.of()).get(0);
+        assertEquals("inprogress",second.get("status").asText());
+        assertEquals(first.at("/notes/0"),second.at("/notes/0"));
+        assertEquals("Direct fix",second.at("/notes/1/resolution").asText());
+        assertEquals(a,second.at("/notes/2/blockerId").asText());
+        undo();
+        var restored=call("list_jobs",Map.of()).get(0);
+        assertEquals("blocked",restored.get("status").asText());
+        assertEquals(first.get("notes"),restored.get("notes"));
     }
 
     @Test void attemptsAndExplicitResolution() throws Exception {

@@ -22,17 +22,18 @@ function Blocker({note,attempts,job,action,busy,expanded}) {
       setResolution('')
     }
   }
-  return <li className="problem">
+  return <li className="problem" data-blocker={note.id}>
     <div className="blocker-title"><strong>B-{String(note.id).padStart(2,'0')}</strong> — {note.text}</div>
     <div className="blocker-state">
-      <strong className={note.resolvedAt?'resolved':'open'}>{note.resolvedAt?'Resolved':'Open'}</strong> · Job #{job.id}
-      {expanded && note.createdAt && <small> · {dateText(note.createdAt)}</small>}
+      <strong className={note.resolvedAt?'was-open':'open'}>{note.resolvedAt?'Opened':'Open'}</strong> · Job #{job.id}
+      {note.createdAt && <small> · {dateText(note.createdAt)}</small>}
     </div>
     {attempts.map(w=><div key={w.id} className={'attempt '+(w.outcome || 'unknown')}>
       <span className="attempt-dot" aria-hidden="true"/>
       <div className="attempt-text">
         <strong>W-{String(w.id).padStart(2,'0')}</strong> — {w.text} · <span>{w.outcome ? w.outcome[0].toUpperCase()+w.outcome.slice(1) : 'Outcome not recorded'}</span>
       </div>
+      {!!w.previousOutcomes?.length && <small className="outcome-trail">Previously {w.previousOutcomes.join(' → ')}</small>}
       {expanded && <div className="problem-head">
         <small>{dateText(w.createdAt)}</small>
         <select aria-label={'Outcome for W-'+w.id} className={w.outcome || ''} value={w.outcome || ''} disabled={busy}
@@ -42,7 +43,11 @@ function Blocker({note,attempts,job,action,busy,expanded}) {
         </select>
       </div>}
     </div>)}
-    {note.resolvedAt ? <div className="resolution"><strong>Resolved · {dateText(note.resolvedAt)}</strong><p>{note.resolution}</p></div>
+    {note.resolvedAt ? <div className="resolution">
+        <span className="attempt-dot" aria-hidden="true"/>
+        <strong>Resolved</strong> · {dateText(note.resolvedAt)}
+        <p>{note.resolution}</p>
+      </div>
       : !expanded ? null
       : editing ? <form onSubmit={resolve}>
         <textarea aria-label="Resolution" placeholder="How was this resolved?" required value={resolution} onChange={e=>setResolution(e.target.value)}/>
@@ -93,9 +98,10 @@ export default function JobCard({ job, statuses, action, busy, onDragStart, onDr
       {expanded && <section className="job-card__details" onClick={e=>e.stopPropagation()} aria-label="Plan details">
         <label className="status-choice">Status
           <select value={job.status} disabled={busy} onChange={e=>action(job.id,'update_job_status',{status:e.target.value})}>
-            {statuses.map(status=><option key={status}>{status}</option>)}
+            {statuses.map(status=><option key={status} disabled={status==='blocked' && blockers.length===resolved}>{status}</option>)}
           </select>
         </label>
+        {blockers.length===resolved && <p className="status-help">Blocked requires an open blocker.</p>}
         {job.plan && <p className="job-card__detail-text">{job.plan}</p>}
         {other.length ? <ul className="job-card__notes">{other.map((note) => <li key={note.id}>
           <div className="job-card__note-head"><span className={`job-card__note-kind job-card__note-kind--${note.kind}`}>#{note.id} · {noteLabels[note.kind] || note.kind}</span>{note.createdAt && <time>{dateText(note.createdAt)}</time>}</div>

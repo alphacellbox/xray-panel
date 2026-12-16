@@ -43,9 +43,9 @@ The panel compares active project snapshots about every three seconds. Changes t
 
 Drag a card between **Planned → Inprogress → Blocked → Done** or change Status under Details. A drop updates the job immediately and preserves the checkmark. A stale board is refreshed instead of overwriting a newer decision. Use History & undo to reverse the latest change.
 
-- **Blockers** shows jobs with an open or resolved blocker. **Workarounds** shows jobs with recorded attempts. **Resolved** shows jobs with at least one resolved blocker, even when another remains open. Each filter keeps the same board and counts a job once.
-- Each job card shows a branch for every workaround under its blocker, even when collapsed. Open **Details** to edit outcomes or resolve a blocker. Set the outcome to **Failed**, **Partial** or **Successful**. Older attempts without an outcome show **Outcome not recorded**.
-- **Mark resolved** takes a short explanation. The attempts stay visible. A successful attempt or a status change does not resolve a blocker. Job status is controlled separately.
+- **Blockers** shows jobs with an open or resolved blocker. **Workarounds** shows jobs with recorded attempts. **Resolved** shows jobs with at least one resolved blocker, even when another remains open. Combine any job filters to show only jobs matching every selection. Counts show how many jobs match if you add a filter. Click an active filter to remove it or choose All jobs to reset. Filters apply to each job as a whole, even if different blockers on that job meet different conditions. Ideas remain separate.
+- Each blocker has its own group on the job card, including its attempts and final resolution. A direct fix can have no attempts. Older outcomes are kept on new corrections. Open **Details** to edit outcomes or resolve a blocker. Set the outcome to **Failed**, **Partial** or **Successful**. Older attempts without an outcome show **Outcome not recorded**.
+- **Mark resolved** takes a short explanation. The attempts stay visible. A successful attempt or a status change does not resolve a blocker. A job can stay in Blocked only while it has at least one open blocker. Resolving the last one returns a blocked job to Inprogress in the same history entry. Jobs in other columns keep their status. Startup repairs old blocked jobs with no open blockers, leaving their notes and prior history in place. The dashboard prevents dragging a job without an open blocker into Blocked. A blocked status submitted through MCP without an open blocker falls back to inprogress.
 
 ## Integration contract
 
@@ -66,7 +66,7 @@ The board and MCP expose `planned`, `inprogress`, `blocked` and `done`. Older cl
 
 ## Tests
 
-Run `node --test tests/selection.test.mjs tests/notices.test.mjs` and `powershell -NoProfile -File tests/lifecycle.ps1` from the root. In frontend run `npm ci`, `npm run lint` and `npm run build`. With Python Playwright and Chromium available, run `python tests/notifications.py` from the root to check the built UI against synthetic data. The test disconnects audio output while measuring the waveform.
+Run `node --test tests/selection.test.mjs tests/notices.test.mjs tests/filters.test.mjs` and `powershell -NoProfile -File tests/lifecycle.ps1` from the root. In frontend run `npm ci`, `npm run lint` and `npm run build`. With Python Playwright and Chromium available, run `python tests/notifications.py` from the root to check the built UI against synthetic data. The test disconnects audio output while measuring the waveform.
 
 The backend tests are opt-in. They need a **disposable** PostgreSQL server listening only on 127.0.0.1 port 55948, database xray_panel_test, user paneltest, password test-only, with permission to create a fresh schema. Each run uses its own generated schema. Keep the test server separate from production. In PowerShell set the following for the current shell and run from backend.
 

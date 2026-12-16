@@ -1,4 +1,4 @@
-export const names = {add_blocker:'Add blocker',add_workaround:'Add workaround',resolve_blocker:'Resolve blocker',
+export const names = {return_to_progress:'Returned to Inprogress · no open blockers',add_blocker:'Add blocker',add_workaround:'Add workaround',resolve_blocker:'Resolve blocker',
   update_workaround:'Update workaround',create_project:'Create project', move_job:'Move job', add_idea:'Add idea',create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
   delete_job:'Delete job', clear_selection:'Clear selection', add_job_note:'Add note', undo:'Undo'}
 

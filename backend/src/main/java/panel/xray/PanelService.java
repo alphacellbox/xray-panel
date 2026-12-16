@@ -47,6 +47,34 @@ public class PanelService {
         return notes.toString();
     }
 
+    // Status and notes must be committed and undone as one change.
+    private Job.Status allowedStatus(Job.Status status,String notes) {
+        if(status!=Job.Status.blocked) return status;
+        for(var n:parse(notes))
+            if("blocker".equals(n.path("kind").asText()) && !n.hasNonNull("resolvedAt"))
+                return Job.Status.blocked;
+        return Job.Status.running;
+    }
+
+    private void saveJob(Job job) {
+        job.setStatus(allowedStatus(job.getStatus(),job.getNotes()));
+        jobs.saveAndFlush(job);
+    }
+
+    @Transactional
+    public void repairBlockedJobs() {
+        selection.lock();
+        boolean changed=false;
+        for(Job job:jobs.findByStatus(Job.Status.blocked)) {
+            if(allowedStatus(job.getStatus(),job.getNotes())==Job.Status.blocked) continue;
+            JsonNode before=json.valueToTree(job);
+            saveJob(job);
+            log(job.getProjectId(),"Panel","return_to_progress",job.getId(),null,before,json.valueToTree(job));
+            changed=true;
+        }
+        if(changed) selection.bump();
+    }
+
     private long last(long id) {
         return db.queryForObject("select coalesce(max(id),0) from panel_history where job_id=?",Long.class,id);
     }
@@ -258,7 +286,11 @@ public class PanelService {
                     String ref=a.path(resolve?"blockerId":"workaroundId").asText();
                     var updated=findNote(job,resolve?"blocker":"workaround",ref);
                     if(resolve) updated.put("resolvedAt",Instant.now().toString()).set("resolution",a.get("resolution"));
-                    else updated.set("outcome",a.get("outcome"));
+                    else if(!a.get("outcome").equals(updated.get("outcome"))) {
+                        if(updated.hasNonNull("outcome"))
+                            updated.withArray("previousOutcomes").add(updated.get("outcome"));
+                        updated.set("outcome",a.get("outcome"));
+                    }
                     for(int i=0;i<notes.size();i++)
                         if(ref.equals(notes.get(i).path("id").asText()))notes.set(i,updated);
                     job.setNotes(notes.toString());
@@ -272,7 +304,7 @@ public class PanelService {
                     if(a.has("blockerId"))note.set("blockerId",a.get("blockerId"));
                     job.setNotes(notes.toString());
                 }
-                jobs.saveAndFlush(job);
+                saveJob(job);
                 id=job.getId();
                 after=json.valueToTree(job);
             }
@@ -301,7 +333,7 @@ public class PanelService {
         conflict(project!=selection.active());
         var before=parse(row.get("before_data"));
         var after=parse(row.get("after_data"));
-        conflict(row.get("operation").equals("undo"));
+        conflict(Set.of("undo","return_to_progress").contains(row.get("operation")));
         if(id==null) {
             conflict(selection.version(project)!=(Long)row.get("selection_version") ||
                 db.queryForObject("select max(id) from panel_history where job_id is null and project_id=?",Long.class,project)!=event);
@@ -322,7 +354,7 @@ public class PanelService {
                 db.update("""
                     insert into jobs(project_id,id,title,plan,status,created_at,updated_at,notes,selected,selected_at)
                     values (?,?,?,?,?,?::timestamptz,now(),?,?,case when ? then now() else null end)
-                    """,project,id,before.get("title").asText(),before.get("plan").asText(),Job.Status.parse(before.get("status").asText()).name(),
+                    """,project,id,before.get("title").asText(),before.get("plan").asText(),allowedStatus(Job.Status.parse(before.get("status").asText()),jobNotes(before)).name(),
                     before.get("createdAt").asText(),jobNotes(before),selected,selected);
                 if(selected)selection.touch(project);
                 before=json.valueToTree(existing(id));
@@ -333,7 +365,7 @@ public class PanelService {
                 job.setPlan(before.get("plan").asText());
                 job.setNotes(jobNotes(before));
                 job.setStatus(Job.Status.parse(before.get("status").asText()));
-                jobs.saveAndFlush(job);
+                saveJob(job);
                 before=json.valueToTree(job);
             }
         }
@@ -359,7 +391,7 @@ public class PanelService {
         var rows=db.queryForList("""
             select h.id, h.actor, h.operation, h.job_id as "jobId", h.request_id as "requestId",
                 h.created_at as "createdAt", h.before_data as "before", h.after_data as "after",
-                h.operation not in ('undo','move_job') and not exists(select 1 from panel_history x
+                h.operation not in ('undo','move_job','return_to_progress') and not exists(select 1 from panel_history x
                     where x.job_id is not distinct from h.job_id and (h.job_id is not null or x.project_id=h.project_id) and x.id>h.id)
                 and (h.job_id is not null or h.selection_version=(select selection_version from panel_projects where id=h.project_id)) as "canUndo"
             from panel_history h where project_id=? and id<? order by id desc limit 30
