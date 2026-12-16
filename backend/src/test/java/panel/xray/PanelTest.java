@@ -188,6 +188,30 @@ class PanelTest {
         assertEquals("planned",call("list_jobs",Map.of()).at("/0/status").asText());
     }
 
+    @Test void resolutionDoesNotInvalidateIndependentWorkaroundCorrection() throws Exception {
+        long id=create();
+        apply("add_blocker",Map.of("id",id,"text","Missing file"));
+        String ref=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
+        apply("add_workaround",Map.of("id",id,"blockerId",ref,"text","Use memory","outcome","successful"));
+        String attempt=call("list_jobs",Map.of()).at("/0/notes/1/id").asText();
+        long resolve=propose("resolve_blocker",Map.of("id",id,"blockerId",ref,"resolution","File restored"));
+        long correct=propose("update_workaround",Map.of("id",id,"workaroundId",attempt,"outcome","partial"));
+        long competing=propose("update_workaround",Map.of("id",id,"workaroundId",attempt,"outcome","failed"));
+        assertEquals(200,browser("requests/"+resolve+"/approve"));
+        var resolved=call("list_jobs",Map.of()).at("/0/notes/0");
+        assertTrue(resolved.has("resolvedAt"));
+        assertEquals(200,browser("requests/"+correct+"/approve"));
+        assertEquals(409,browser("requests/"+competing+"/approve"));
+        assertEquals(409,browser("requests/"+correct+"/approve"));
+        var notes=call("list_jobs",Map.of()).at("/0/notes");
+        assertEquals(resolved,notes.get(0));
+        assertEquals("partial",notes.at("/1/outcome").asText());
+        undo();
+        var restored=call("list_jobs",Map.of()).at("/0/notes");
+        assertEquals(resolved,restored.get(0));
+        assertEquals("successful",restored.at("/1/outcome").asText());
+    }
+
     @Test void attemptsAndExplicitResolution() throws Exception {
         long other=create(),id=create();
         apply("add_blocker",Map.of("id",id,"text","First"));

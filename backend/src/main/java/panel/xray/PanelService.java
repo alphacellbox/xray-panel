@@ -191,6 +191,16 @@ public class PanelService {
         return rows.getFirst();
     }
 
+    // A resolution edits the blocker only. A correction edits one workaround only.
+    // Keep all other intervening operations (including undo) as conflicts.
+    private boolean onlyBlockersResolvedSince(long job,long project,long base) {
+        return Boolean.TRUE.equals(db.queryForObject("""
+            select exists(select 1 from panel_history where id=? and job_id=? and project_id=?)
+               and not exists(select 1 from panel_history where job_id=? and id>?
+                   and (operation <> 'resolve_blocker' or project_id <> ?))
+            """,Boolean.class,base,job,project,job,base,project));
+    }
+
     @Transactional
     public void decide(long request,boolean approve) {
         selection.lock();
@@ -205,7 +215,11 @@ public class PanelService {
         if(approve) {
             conflict(op.equals("move_job")); // Legacy requests can only be declined.
             long base=(Long)row.get("base");
-            if(id!=null)conflict(base!=last(id)||existing(id).getProjectId()!=project);
+            if(id!=null) {
+                if(base!=last(id))
+                    conflict(!op.equals("update_workaround") || !onlyBlockersResolvedSince(id,project,base));
+                conflict(existing(id).getProjectId()!=project);
+            }
             if(op.equals("add_idea")) {
                 addIdea(project,a.get("text").asText());
                 db.update("update panel_requests set state='approved',resolved_at=now() where id=?",request);
