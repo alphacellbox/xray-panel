@@ -7,20 +7,22 @@ const label = job => '#'+job.id+' · '+job.title
 
 // Compare confirmed snapshots only. Polls never imply new activity by themselves.
 export function changes(before,after) {
-  if (!before || !after || before===after) return []
+  if (!after || before===after) return []
   const events=[]
   function add(title,detail,tone='info'){events.push({title,detail,tone})}
-  if(before.projectId!==after.projectId){
-    add('Project opened',after.projects.find(p=>p.id===after.projectId)?.name)
-    return events
-  }
   const fresh=(old,list)=>{
     const known=index(old)
     return list.filter(item=>!known.has(item.id))
   }
-  for(const p of fresh(before.pending,after.pending)){
-    add('Approval needed', '#'+p.id+' · '+(names[p.operation] || p.operation)+' · '+
-      (p.args.currentTitle || p.args.title || p.args.name || p.args.text || 'Selection'),'waiting')
+  const entering=before?.projectId!==after.projectId
+  for(const p of fresh(entering ? [] : before.pending,after.pending)){
+    events.push({approvalId:p.id,tone:'waiting',title:'Approval needed',
+      detail:'#'+p.id+' · '+(names[p.operation] || p.operation)+' · '+
+        (p.args.currentTitle || p.args.title || p.args.name || p.args.text || 'Selection')})
+  }
+  if(entering){
+    if(before && !events.length) add('Project opened',after.projects.find(p=>p.id===after.projectId)?.name)
+    return events
   }
   for(const p of fresh(before.projects,after.projects)) add('Project created',p.name)
   for(const idea of fresh(before.ideas,after.ideas)) add('Idea saved',idea.text,'idea')
@@ -82,4 +84,19 @@ export function surf(rate,random=Math.random) {
     data[i]=Math.min(.045,Math.max(-.045,((mid-low)*.061+(high-mid)*.018*t)*swell))
   }
   return data
+}
+
+// Two short, softly struck rising notes, with a fade at both ends.
+export function approvalChime(rate) {
+  const samples=new Float32Array(Math.floor(rate*.46))
+  for(const [start,hz] of [[0,523.25],[.18,784]]){
+    for(let i=0;i<samples.length;i++){
+      const t=i/rate-start
+      if(t<0 || t>=.28)continue
+      const envelope=Math.min(1,t/.013)*Math.exp(-13*t)*Math.min(1,(.28-t)/.04)
+      const phase=2*Math.PI*hz*t
+      samples[i]+=.022*envelope*(Math.sin(phase)+.1*Math.sin(2*phase))
+    }
+  }
+  return samples
 }

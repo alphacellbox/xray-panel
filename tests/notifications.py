@@ -54,6 +54,7 @@ with sync_playwright() as pw:
     expect(page.locator('.ocean-copy strong')).to_have_text('Approval needed',timeout=7500)
     page.wait_for_function('window.samples.length===2')
     samples=page.evaluate('window.samples')
+    assert samples[0]['duration']==.48 and samples[1]['duration']==.46
     assert samples[1]['gain']==1 and all(0<s['peak']<=.0451 and s['duration']<=.5 for s in samples)
     assert page.locator('.ocean-notice').evaluate("e=>getComputedStyle(e).animationName")=='tide-enter'
     page.wait_for_timeout(750)
@@ -72,5 +73,34 @@ with sync_playwright() as pw:
     assert page.evaluate('window.samples.length')==2
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
     expect(page.locator('.ocean-notice')).to_have_count(0)
+    page.reload(wait_until='domcontentloaded')
+    expect(page.locator('.ocean-copy strong')).to_have_text('Approval needed')
+    expect(page.get_by_role('button',name='Sound off')).to_be_visible()
+    page.locator('h1').click()
+    assert page.evaluate('window.samples.length')==0
+    page.get_by_role('button',name='Sound off').click()
+    page.reload(wait_until='domcontentloaded')
+    expect(page.locator('.ocean-copy strong')).to_have_text('Approval needed')
+    assert page.evaluate('window.samples.length')==0
+    page.locator('h1').click()
+    page.wait_for_function('window.samples.length===1')
+    assert page.evaluate('window.samples[0].duration')==.46
+    page.locator('h1').click()
+    page.wait_for_timeout(650)
+    assert page.evaluate('window.samples.length')==1
+    # A checkbox click saves and refreshes the board. Deliver two approvals
+    # together with that refresh, just after the sound preview.
+    page.get_by_role('button',name='Sound on').click()
+    page.get_by_role('button',name='Sound off').click()
+    board['pending']+=[dict(board['pending'][0],id=i) for i in [100,101]]
+    board['revision']+=1
+    page.locator('article h3').click()
+    expect(page.locator('.ocean-copy strong')).to_have_text('Approval needed')
+    expect(page.locator('.ocean-copy span')).to_contain_text('#100')
+    page.wait_for_function('window.samples.length===3')
+    assert page.evaluate('window.samples[2].duration')==.46
+    page.wait_for_timeout(3250)
+    assert page.evaluate('window.samples.length')==3
+    print('Approval chime, muted startup, deferred unlock and batching passed')
     print('Tree, animation, reduced motion, dismissal, timeout, mute and audio passed',samples)
     w.close()

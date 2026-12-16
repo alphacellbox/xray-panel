@@ -36,3 +36,15 @@ test('surf fades to silence and stays below the peak ceiling',()=>{
     assert.ok(Math.abs(data[0])+Math.abs(data.at(-1))<1e-8)
   }
 })
+
+test('waiting approvals surface on first load and project switch without replaying every refresh',()=>{
+  const pending=[{id:25,operation:'create_job',args:{title:'Reading report'}}]
+  const waiting={...board,pending}
+  for(const previous of [undefined,{...board,projectId:2}]){
+    const alerts=changes(previous,waiting)
+    assert.equal(alerts.length,1)
+    assert.equal(alerts[0].approvalId,25)
+    assert.match(alerts[0].detail,/Reading report/)
+  }
+  assert.deepEqual(changes(waiting,structuredClone(waiting)),[])
+})

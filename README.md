@@ -35,7 +35,9 @@ Use **Project** to pick a board, or **+ New project → Create and open** to sta
 
 The top banner shows confirmed changes to jobs, selections, ideas, requests and project state, plus connection problems. Nearby changes share one banner and a count. It dismisses automatically or with ×. Reduced motion follows the browser setting.
 
-Sound uses a soft 480 ms wave generated on the device. Checkbox changes use 40% of normal gain. After a sound, the next one needs 500 ms without another event. Sound on/off is remembered in this browser. Interact with the panel once to allow audio. Initial data and unchanged refreshes are silent.
+Approvals get an amber banner and a soft, rising two-note chime (460 ms). This includes requests waiting when you open the panel or switch projects. Requests arriving together share a single chime. A recent wave delays the approval sound until the 500 ms gap has passed. Returning to a tab shows a reminder for approvals that arrived in the background and still need attention.
+
+Other updates use a locally generated 480 ms ocean wave. Checkbox changes use 40% of normal gain. Sound on/off is remembered in this browser. Interact with the panel once to unlock audio. A waiting approval chime plays after that interaction if still pending and sound is on. Unchanged refreshes stay silent.
 
 The panel compares active project snapshots about every three seconds. Changes that cancel each other between refreshes may not appear. These banners are transient and do not replace History.
 

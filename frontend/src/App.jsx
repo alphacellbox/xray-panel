@@ -74,7 +74,7 @@ export default function App() {
         <div className="toolbar">
           <div className={'selected-count '+(selected.size?'on':'')}>{selected.size} selected</div>
           {selected.size>0 && <button className="ghost" disabled={offline||changing} onClick={()=>panel.choose([])}>Clear selection</button>}
-          <button className={'ghost '+(sound?'active':'')} onClick={toggleSound} aria-pressed={sound} title="Quiet ocean sound after 500 ms of calm">Sound {sound?'on':'off'}</button>
+          <button className={'ghost '+(sound?'active':'')} data-sound-toggle onClick={toggleSound} aria-pressed={sound} title="Two notes for approvals, a soft wave for other updates">Sound {sound?'on':'off'}</button>
         </div>
       </header>
       {board && <Projects key={'project-'+board.projectId} board={board} busy={busy} change={change}/>}
