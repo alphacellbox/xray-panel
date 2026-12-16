@@ -17,11 +17,11 @@ class StatusMigration implements ApplicationRunner {
         // Hibernate does not expand existing enum constraints during schema updates.
         if (Boolean.TRUE.equals(db.queryForObject("""
             select exists(select 1 from pg_constraint where conrelid='jobs'::regclass
-            and conname='jobs_status_check' and pg_get_constraintdef(oid) not like '%blocked%')
+            and conname='jobs_status_check' and (pg_get_constraintdef(oid) not like '%blocked%' or pg_get_constraintdef(oid) not like '%paused%'))
             """, Boolean.class))) {
             db.execute("""
                 alter table jobs drop constraint jobs_status_check,
-                add constraint jobs_status_check check (status in ('planned','running','blocked','done'))
+                add constraint jobs_status_check check (status in ('planned','paused','running','blocked','done'))
                 """);
         }
         panel.repairBlockedJobs();

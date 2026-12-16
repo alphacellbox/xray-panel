@@ -43,7 +43,7 @@ The panel compares active project snapshots about every three seconds. Changes t
 
 ## Blockers and job status
 
-Drag a card between **Planned → Inprogress → Blocked → Done** or change Status under Details. A drop updates the job immediately and preserves the checkmark. A stale board is refreshed instead of overwriting a newer decision. Use History & undo to reverse the latest change.
+Drag a card between **Planned → On pause → Inprogress → Blocked → Done** or change Status under Details. A drop updates the job immediately and preserves the checkmark. A stale board is refreshed instead of overwriting a newer decision. Use History & undo to reverse the latest change.
 
 - **Blockers** shows jobs with an open or resolved blocker. **Workarounds** shows jobs with recorded attempts. **Resolved** shows jobs with at least one resolved blocker, even when another remains open. Combine any job filters to show only jobs matching every selection. Counts show how many jobs match if you add a filter. Click an active filter to remove it or choose All jobs to reset. Filters apply to each job as a whole, even if different blockers on that job meet different conditions. Ideas remain separate.
 - Each blocker has its own group on the job card, including its attempts and final resolution. A direct fix can have no attempts. Older outcomes are kept on new corrections. Open **Details** to edit outcomes or resolve a blocker. Set the outcome to **Failed**, **Partial** or **Successful**. Older attempts without an outcome show **Outcome not recorded**.
@@ -51,7 +51,7 @@ Drag a card between **Planned → Inprogress → Blocked → Done** or change St
 
 ## Integration contract
 
-The board and MCP expose `planned`, `inprogress`, `blocked` and `done`. Older clients may still send `running`. PostgreSQL keeps its original stored value so existing jobs and undo records continue to work.
+The board and MCP expose `planned`, `paused` (On pause), `inprogress`, `blocked` and `done`. Older clients may still send `running`. PostgreSQL keeps its original stored value so existing jobs and undo records continue to work.
 
 - Call `list_projects` for project IDs, names and the active flag. To keep a chat on one project even when someone switches the board, pass the numeric `projectId` explicitly. For example, call `create_job` with `{"projectId":2,"title":"Check formatting","plan":"Read the draft."}` after verifying that ID. Without a project ID the server uses the active project at request time. Proposals stay in their original project for approval.
 - `create_project` takes a name. Approve it in the current board and use get_request to read createdProjectId. Creation through MCP keeps the current board open. `list_ideas` reads a project’s ideas. `add_idea` proposes text without any job. Never create a job for an idea.

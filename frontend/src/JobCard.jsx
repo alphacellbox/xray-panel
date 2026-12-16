@@ -1,3 +1,4 @@
+import { statusLabel } from './status'
 import { useState } from 'react';
 import './JobCard.css';
 
@@ -71,7 +72,7 @@ export default function JobCard({ job, statuses, action, busy, onDragStart, onDr
   return (
     <article draggable={!busy} onDragStart={onDragStart} onDragEnd={onDragEnd} className={`job-card${checked ? ' is-selected' : ''}`} aria-label={job.title} onClick={select}>
       <div className="job-card__top">
-        <span className={`job-card__status job-card__status--${String(job.status || 'open').toLowerCase().replace(/[^a-z0-9_-]/g, '')}`} aria-label={`Status: ${job.status || 'Open'}`} />
+        <span className={`job-card__status job-card__status--${String(job.status || 'open').toLowerCase().replace(/[^a-z0-9_-]/g, '')}`} aria-label={`Status: ${statusLabel(job.status) || 'Open'}`} />
         <span className="job-card__index">{'#'+job.id}</span>
         <div className="job-card__heading"><h3>{job.title}</h3><p>{job.plan}</p></div>
         <label className="job-card__check" onClick={(e) => e.stopPropagation()}>
@@ -80,7 +81,7 @@ export default function JobCard({ job, statuses, action, busy, onDragStart, onDr
         </label>
       </div>
       <div className="job-card__meta">
-        {job.status && <span className="job-card__badge">{job.status}</span>}
+        {job.status && <span className="job-card__badge">{statusLabel(job.status)}</span>}
          {!!(blockers.length-resolved) && <span className="job-card__badge open">{blockers.length-resolved} open</span>}
         {!!resolved && <span className="job-card__badge resolved">{resolved} resolved</span>}
         {!!attempts.length && <span className="job-card__badge partial">{attempts.length} workaround{attempts.length===1?'':'s'}</span>}
@@ -98,7 +99,7 @@ export default function JobCard({ job, statuses, action, busy, onDragStart, onDr
       {expanded && <section className="job-card__details" onClick={e=>e.stopPropagation()} aria-label="Plan details">
         <label className="status-choice">Status
           <select value={job.status} disabled={busy} onChange={e=>action(job.id,'update_job_status',{status:e.target.value})}>
-            {statuses.map(status=><option key={status} disabled={status==='blocked' && blockers.length===resolved}>{status}</option>)}
+            {statuses.map(status=><option key={status} value={status} disabled={status==='blocked' && blockers.length===resolved}>{statusLabel(status)}</option>)}
           </select>
         </label>
         {blockers.length===resolved && <p className="status-help">Blocked requires an open blocker.</p>}

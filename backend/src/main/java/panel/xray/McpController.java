@@ -109,7 +109,7 @@ public class McpController {
     private ObjectNode toolsList() {
         ObjectNode r = om.createObjectNode();
         ArrayNode a = r.putArray("tools");
-        String st = "{\"type\":\"string\",\"enum\":[\"planned\",\"inprogress\",\"blocked\",\"done\"]}";
+        String st = "{\"type\":\"string\",\"enum\":[\"planned\",\"paused\",\"inprogress\",\"blocked\",\"done\"]}";
         tool(a,"list_projects","List project IDs and names. The active project is the default for jobs and ideas.","{}");
         tool(a,"create_project","Propose a new project. Approval does not switch the owner view. Check get_request for createdProjectId.",
             "{\"name\":{\"type\":\"string\"}}","name");
@@ -121,7 +121,7 @@ public class McpController {
         tool(a, "create_job", "Save a new job in the panel. Only call after the user approved it. Default status is planned. A new job has no blockers, so blocked becomes inprogress.",
                 "{\"title\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"},\"status\":" + st + "}",
                 "title", "plan");
-        tool(a, "update_job_status", "Change a job's status (planned, inprogress, blocked or done). Blocked requires an open blocker or falls back to inprogress.",
+        tool(a, "update_job_status", "Change a job's status (planned, paused, inprogress, blocked or done). Blocked requires an open blocker or falls back to inprogress.",
                 "{\"id\":{\"type\":\"integer\"},\"status\":" + st + "}", "id", "status");
         tool(a, "get_selected_jobs", "Get the jobs the user ticked on the panel page right now. Returns selectionChangedAt (when the selection last changed), count, and the full jobs, each with selectedAt (when it was ticked).", "{}");
         tool(a, "clear_selection", "Untick all jobs on the panel. Only call when the user asks.", "{}");

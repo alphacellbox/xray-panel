@@ -4,6 +4,7 @@ import { Projects, Ideas } from './Projects'
 import JobCard from './JobCard'
 import { Notice } from './Notice'
 import { useNotices } from './useNotices'
+import { statusLabel } from './status'
 import Activity from './Activity'
 import Starfield from './Starfield'
 import './App.css'
@@ -24,7 +25,7 @@ export default function App() {
   const jobs = (board?.jobs || []).map(job=>job.status==='running' ? {...job,status:'inprogress'} : job)
   const [drag,setDrag] = useState(null)
   const [target,setTarget] = useState('')
-  const statuses=['planned','inprogress','blocked','done']
+  const statuses=['planned','paused','inprogress','blocked','done']
   function action(id,operation,fields,revision=board.revision) {
     return change('/jobs/'+id+'/action',{action:operation,revision,...fields})
   }
@@ -108,10 +109,10 @@ export default function App() {
               <label className="check">
                 <input type="checkbox" checked={n>0&&n===list.length} disabled={!list.length}
                   ref={el=>{if(el)el.indeterminate=n>0&&n<list.length}}
-                  onChange={()=>toggle(list.map(j=>j.id))} aria-label={'Select visible '+status}/>
+                  onChange={()=>toggle(list.map(j=>j.id))} aria-label={'Select visible '+statusLabel(status)}/>
                 <span className="box"/>
               </label>
-              <h2>{status}</h2><span className="pill">{list.length}</span>
+              <h2>{statusLabel(status)}</h2><span className="pill">{list.length}</span>
             </div>
             {unavailable && <p className="drop-reason">This job has no open blocker.</p>}
             {list.map(job=><JobCard key={job.id} job={job} statuses={statuses} action={action} busy={busy}

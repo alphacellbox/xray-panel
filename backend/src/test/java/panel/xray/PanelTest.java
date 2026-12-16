@@ -174,6 +174,21 @@ class PanelTest {
     }
 
     @Autowired StatusMigration statusMigration;
+    @Test void pauseUpgradesExistingBoardAndPersistsAcrossUndo() throws Exception {
+        db.execute("alter table jobs drop constraint if exists jobs_status_check");
+        db.execute("alter table jobs add constraint jobs_status_check check(status in ('planned','running','blocked','done'))");
+        statusMigration.run(null);
+        statusMigration.run(null);
+        long id=apply("create_job",Map.of("title","Break","plan","Wait","status","paused"));
+        assertEquals(id,call("list_jobs",Map.of("status","paused")).at("/0/id").asLong());
+        apply("update_job_status",Map.of("id",id,"status","inprogress"));
+        undo();
+        assertEquals("paused",call("list_jobs",Map.of()).at("/0/status").asText());
+        apply("delete_job",Map.of("id",id));
+        undo();
+        assertEquals("paused",call("list_jobs",Map.of()).at("/0/status").asText());
+    }
+
     @Test void blockedUpgradeAndOwnerActions() throws Exception {
         long id=create();
         db.execute("alter table jobs drop constraint if exists jobs_status_check");

@@ -1,3 +1,5 @@
+import { statusLabel } from './status.js'
+
 export const names = {return_to_progress:'Returned to Inprogress · no open blockers',add_blocker:'Add blocker',add_workaround:'Add workaround',resolve_blocker:'Resolve blocker',
   update_workaround:'Update workaround',create_project:'Create project', move_job:'Move job', add_idea:'Add idea',create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
   delete_job:'Delete job', clear_selection:'Clear selection', add_job_note:'Add note', undo:'Undo'}
@@ -34,7 +36,7 @@ export function changes(before,after) {
     old.delete(job.id)
     if(prev.selected!==job.selected) selection=true
     if(prev.status!==job.status)
-      add('Job moved to '+job.status,label(job),job.status==='blocked'?'danger':job.status==='done'?'good':'info')
+      add('Job moved to '+statusLabel(job.status),label(job),job.status==='blocked'?'danger':job.status==='done'?'good':'info')
     if(prev.title!==job.title || prev.plan!==job.plan) add('Job edited',label(job))
     if(prev.notes===job.notes) continue
     const notes=index(prev.notes)
