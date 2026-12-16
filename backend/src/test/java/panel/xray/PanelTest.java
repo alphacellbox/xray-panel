@@ -207,7 +207,7 @@ class PanelTest {
         assertEquals(first,call("list_jobs",Map.of()).at("/0/id").asLong());
     }
 
-    @Test void moveAndUndoNeverTransferIdeasOrSelection() throws Exception {
+    @Test void removedMoveCannotTransferJobsIdeasOrSelection() throws Exception {
         apply("add_idea",Map.of("text","Global search"));
         assertTrue(call("list_jobs",Map.of()).isEmpty());
         panel.addIdea(1L,"global search");
@@ -219,13 +219,16 @@ class PanelTest {
         panel.switchTo(1L,null,"Destination");
         long second=selection.active();
         panel.switchTo(second,1L,null);
-        apply("move_job",Map.of("id",first,"targetProjectId",second));
-        assertTrue(call("list_jobs",Map.of()).isEmpty());
-        assertTrue(selection.ids(1).isEmpty());
+        assertThrows(IllegalArgumentException.class,()->panel.propose("move_job",
+            mapper.valueToTree(Map.of("id",first,"targetProjectId",second)),"test"));
+        assertEquals(404,mvc.perform(post("/api/jobs/"+first+"/move")
+            .header("Origin","http://localhost:5173").header("X-Panel-Action","panel")
+            .contentType("application/json").content("{\"projectId\":1,\"targetProjectId\":"+second+"}"))
+            .andReturn().getResponse().getStatus());
+        assertTrue(selection.ids(1).contains(first));
         assertTrue(selection.ids(second).isEmpty());
         assertTrue(call("list_ideas",Map.of("projectId",second)).isEmpty());
-        assertEquals(first,call("list_jobs",Map.of("projectId",second)).at("/0/id").asLong());
-        undo();
+        assertTrue(call("list_jobs",Map.of("projectId",second)).isEmpty());
         assertEquals(first,call("list_jobs",Map.of()).at("/0/id").asLong());
         apply("delete_job",Map.of("id",first));
         undo();

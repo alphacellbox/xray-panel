@@ -21,8 +21,8 @@ Register once in Codex with `codex mcp add xray-panel --url http://127.0.0.1:809
 
 Use **Project** to pick a board, or **+ New project → Create and open** to start an empty one. The active project is shared across tabs and the default for chat. Other tabs normally catch up within three seconds. Jobs, checkboxes, filters, approvals, history and ideas show the chosen project. Project names stay visible so you can switch. This groups work for one owner and does not restrict access by user.
 
-- Existing jobs and their selections start in **Default Project**. To reorganize, open **Details → Move to project**, choose a destination and confirm **Move**. This clears the checkbox. The move is recorded under the original project, where you can undo it until a later change supersedes it.
-- Choose **Ideas** in the filter row to see standalone cards. Type an idea and choose **Add idea**. An idea belongs only to the project. It works even with zero jobs. Moving or deleting a job leaves ideas untouched. Matching text within the same project is saved once, ignoring case and surrounding spaces. On upgrade, old idea notes become standalone ideas and pending idea requests become standalone proposals. Historical snapshots stay unchanged.
+- Existing jobs and their selections start in **Default Project**. Jobs stay in the project where they were created. Older move records remain visible as read-only history.
+- Choose **Ideas** in the filter row to see standalone cards. Type an idea and choose **Add idea**. An idea belongs only to the project. It works even with zero jobs. Deleting a job leaves ideas untouched. Matching text within the same project is saved once, ignoring case and surrounding spaces. On upgrade, old idea notes become standalone ideas and pending idea requests become standalone proposals. Historical snapshots stay unchanged.
 
 1. Discuss the plan in chat. Ask the assistant to propose a job.
 2. Expand the pending request in the panel. Check the client label, target, and proposed content. Approve or decline. An outdated proposal must be declined and recreated. A pending request changes no job.
@@ -34,7 +34,7 @@ Use **Project** to pick a board, or **+ New project → Create and open** to sta
 ## Integration contract
 
 - Call `list_projects` for project IDs, names and the active flag. To keep a chat on one project even when someone switches the board, pass the numeric `projectId` explicitly. For example, call `create_job` with `{"projectId":2,"title":"Check formatting","plan":"Read the draft."}` after verifying that ID. Without a project ID the server uses the active project at request time. Proposals stay in their original project for approval.
-- `create_project` takes a name. Approve it in the current board and use get_request to read createdProjectId. Creation through MCP keeps the current board open. `move_job` takes the source projectId, job id and targetProjectId. `list_ideas` reads a project’s ideas. `add_idea` proposes text without any job. Never create a job for an idea.
+- `create_project` takes a name. Approve it in the current board and use get_request to read createdProjectId. Creation through MCP keeps the current board open. `list_ideas` reads a project’s ideas. `add_idea` proposes text without any job. Never create a job for an idea.
 - Other direct reads are list_jobs, get_selected_jobs and get_request. Request status is pending, approved or rejected. A successful create request receives a job ID upon approval.
 - create_job, edit_job, delete_job, update_job_status, clear_selection and add_job_note queue proposals. Each response includes a requestId. Use get_request with that id. Do not repeat a pending change. An accepted change can make a different request for the same job stale.
 - add_job_note accepts id, kind and text. Kinds are blocker, workaround, unfinished, discovery and missing. Workarounds require a string blockerId from the job's notes.

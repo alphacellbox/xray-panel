@@ -59,14 +59,6 @@ public class JobController {
         browser(origin,header);
         panel.addIdea(input.projectId(),input.text());
     }
-    @PostMapping("/jobs/{id}/move")
-    public void move(@PathVariable long id,@RequestBody ProjectInput input,@RequestHeader("Origin") String origin,
-            @RequestHeader("X-Panel-Action") String header){
-        browser(origin,header);
-        if(input.projectId()==null||input.targetProjectId()==null)throw new IllegalArgumentException();
-        panel.move(input.projectId(),id,input.targetProjectId());
-    }
-
     @PutMapping("/selection")
     public Map<String,Object> setSelection(@RequestBody SelectionInput input,@RequestHeader("Origin") String origin,
             @RequestHeader("X-Panel-Action") String header){

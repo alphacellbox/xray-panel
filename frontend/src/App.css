@@ -98,17 +98,16 @@ button.danger,.error{color:#ffb4bd;border:1px solid #963448;background:#351421}
 .job-card .job-card__note-head{flex-wrap:wrap}
 .job-card.is-selected{box-shadow:inset 3px 0 var(--c)}
 @media(max-width:600px){main{padding:16px 12px}.col{padding:10px}.toolbar{font-size:.8rem}}
-.project-row,.project-row form,.idea-view form,.move-job{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.project-row,.project-row form,.idea-view form{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .project-row{margin:18px 0 10px}
 .project-row small{color:#9ab3cc;font-size:.8rem}
 .project-picker{display:flex;align-items:center;gap:12px;font-weight:600;min-width:0;max-width:100%;color:#abcaff}
 .project-picker select{width:min(340px,60vw);font-weight:600}
 .project-row form{width:100%}
-.project-row input,.idea-view input,.move-job select{flex:1 1 150px}
+.project-row input,.idea-view input{flex:1 1 150px}
 main select,.project-row input,.idea-view input{min-width:0;max-width:100%;background:#111c2b;color:#edf5ff;border:1px solid #40516e;border-radius:9px;padding:9px 12px;font:inherit}
 main select option{background:#111c2b;color:#edf5ff}
 main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
-.move-job{font-size:.8rem;margin-top:14px}
 .finished{--accent:var(--done)}
 .col.idea-view{--c:#c8a8ff}
 .idea-view form{margin-bottom:14px}

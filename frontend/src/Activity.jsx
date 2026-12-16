@@ -67,8 +67,8 @@ export default function Activity({ board, refresh, saving }) {
       <summary>#{p.id} · {names[p.operation]} · {p.args.currentTitle || p.args.title || p.args.name || p.args.text ||  'Selected jobs'} <small>{p.actor} · {time(p.createdAt)}</small></summary>
       <Snapshot data={p.args}/>
       <div className="actions">
-        <button className={'ghost '+(p.operation==='delete_job'?'danger':'accept')} disabled={busy||saving}
-          onClick={()=>act('/requests/'+p.id+'/approve','Approve request #'+p.id+' — '+names[p.operation]+'?')}>Approve</button>
+        {p.operation==='move_job' ? <span>Moving jobs is no longer available.</span> : <button className={'ghost '+(p.operation==='delete_job'?'danger':'accept')} disabled={busy||saving}
+          onClick={()=>act('/requests/'+p.id+'/approve','Approve request #'+p.id+' — '+names[p.operation]+'?')}>Approve</button>}
         <button className="ghost" disabled={busy||saving} onClick={()=>act('/requests/'+p.id+'/reject','Decline request #'+p.id+'?')}>Decline</button>
       </div>
     </details>)}

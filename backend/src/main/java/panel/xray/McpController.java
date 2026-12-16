@@ -113,8 +113,6 @@ public class McpController {
         tool(a,"list_projects","List project IDs and names. The active project is the default for jobs and ideas.","{}");
         tool(a,"create_project","Propose a new project. Approval does not switch the owner view. Check get_request for createdProjectId.",
             "{\"name\":{\"type\":\"string\"}}","name");
-        tool(a,"move_job","Move a job from projectId to targetProjectId. The moved job starts unselected.",
-            "{\"id\":{\"type\":\"integer\"},\"targetProjectId\":{\"type\":\"integer\"}}","id","targetProjectId");
         tool(a,"list_ideas","Read independent ideas for one project. Ideas are separate from jobs.","{}");
         tool(a,"add_idea","Propose a standalone idea for a project. Never create a job for an idea.",
             "{\"text\":{\"type\":\"string\",\"maxLength\":500}}","text");

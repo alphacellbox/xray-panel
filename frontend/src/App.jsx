@@ -95,7 +95,7 @@ export default function App() {
               </label>
               <h2>{status}</h2><span className="pill">{list.length}</span>
             </div>
-            {list.map(job=><JobCard key={job.id} job={job} projects={board.projects} busy={busy} change={change} checked={selected.has(job.id)}
+            {list.map(job=><JobCard key={job.id} job={job} checked={selected.has(job.id)}
               onToggle={id=>toggle([id])} now={now} selectedAt={selected.has(job.id)?job.selectedAt:null}/>)}
             {!list.length && <div className="empty">{!board?'Waiting for jobs…':filter?'No matching jobs':'No jobs yet'}</div>}
           </section>

@@ -61,21 +61,3 @@ export function Ideas({board, busy, change}) {
     {!board.ideas.length && <div className="empty">No ideas yet</div>}
   </section>
 }
-
-export function MoveJob({job,projects,busy,change}) {
-  const [target,setTarget]=useState('')
-  if(projects.length<2)return null
-  async function move() {
-    const destination=projects.find(p=>p.id===Number(target))
-    if(destination && window.confirm('Move “'+job.title+'” to “'+destination.name+'”? Its checkbox will be cleared.')){
-      await change('/jobs/'+job.id+'/move',{targetProjectId:destination.id})
-    }
-  }
-  return <div className="move-job">
-    <select aria-label="Move to project" disabled={busy} value={target} onChange={e=>setTarget(e.target.value)}>
-      <option value="">Move to project…</option>
-      {projects.filter(p=>p.id!==job.projectId).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
-    </select>
-    <button className="ghost" disabled={busy||!target} onClick={move}>Move</button>
-  </div>
-}

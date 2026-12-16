@@ -94,15 +94,6 @@ public class PanelService {
     }
 
     @Transactional
-    public void move(long project,long id,long target) {
-        selection.lock();
-        conflict(project!=selection.active());
-        var args=json.createObjectNode().put("projectId",project).put("id",id).put("targetProjectId",target);
-        var request=propose("move_job",args,"Panel");
-        decide((Long)request.get("requestId"),true);
-    }
-
-    @Transactional
     public Map<String,Object> propose(String op,JsonNode args,String actor) {
         selection.lock();
         long project=selection.resolve(args.has("projectId")?number(args,"projectId"):null);
@@ -121,12 +112,6 @@ public class PanelService {
                 a.put("text",idea);
             }
             case "create_project" -> a.put("name",name(text(args,"name")));
-            case "move_job" -> {
-                long target=selection.resolve(number(args,"targetProjectId"));
-                require(target!=project,"Choose a different destination");
-                a.put("targetProjectId",target);
-                a.put("destination",db.queryForObject("select name from panel_projects where id=?",String.class,target));
-            }
             case "create_job","edit_job" -> {
                 if(op.equals("create_job")||args.has("title")) {
                     String title=text(args,"title");
@@ -184,6 +169,7 @@ public class PanelService {
         String op=(String)row.get("operation");
         var a=parse(row.get("args"));
         if(approve) {
+            conflict(op.equals("move_job")); // Legacy requests can only be declined.
             long base=(Long)row.get("base");
             if(id!=null)conflict(base!=last(id)||existing(id).getProjectId()!=project);
             if(op.equals("add_idea")) {
@@ -211,13 +197,7 @@ public class PanelService {
                 jobs.flush();
                 if(wasSelected)selection.touch(project);
             } else {
-                Job job=id==null?new Job():existing(id);
-                if(id==null)job.moveTo(project);
-                if(op.equals("move_job")){
-                    boolean checked=job.isSelected();
-                    job.moveTo(a.get("targetProjectId").asLong());
-                    if(checked)selection.touch(project);
-                }
+                Job job=id==null?new Job(project):existing(id);
                 if(a.has("title"))job.setTitle(a.get("title").asText());
                 if(a.has("plan"))job.setPlan(a.get("plan").asText());
                 if(a.has("status"))job.setStatus(Job.Status.valueOf(a.get("status").asText()));
@@ -267,16 +247,8 @@ public class PanelService {
             selection.set(project,selected,selection.version(project));
         } else {
             conflict(last(id)!=event);
-            if("move_job".equals(row.get("operation"))) {
-                var current=existing(id);
-                long source=current.getProjectId();
-                conflict(source!=after.get("projectId").asLong());
-                after=json.valueToTree(current);
-                if(current.isSelected())selection.touch(source);
-                current.moveTo(project);
-                jobs.saveAndFlush(current);
-                before=json.valueToTree(current);
-            } else if(before.isNull()) {
+            conflict("move_job".equals(row.get("operation")));
+            if(before.isNull()) {
                 var current=existing(id);
                 after=json.valueToTree(current);
                 jobs.delete(current);
@@ -324,7 +296,7 @@ public class PanelService {
         var rows=db.queryForList("""
             select h.id, h.actor, h.operation, h.job_id as "jobId", h.request_id as "requestId",
                 h.created_at as "createdAt", h.before_data as "before", h.after_data as "after",
-                h.operation <> 'undo' and not exists(select 1 from panel_history x
+                h.operation not in ('undo','move_job') and not exists(select 1 from panel_history x
                     where x.job_id is not distinct from h.job_id and (h.job_id is not null or x.project_id=h.project_id) and x.id>h.id)
                 and (h.job_id is not null or h.selection_version=(select selection_version from panel_projects where id=h.project_id)) as "canUndo"
             from panel_history h where project_id=? and id<? order by id desc limit 30
