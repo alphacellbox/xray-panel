@@ -93,6 +93,31 @@ public class PanelService {
         return db.queryForList("select id,project_id as \"projectId\",text,created_at as \"createdAt\" from panel_ideas where project_id=? order by id desc",selection.resolve(requested));
     }
 
+    private String outcome(JsonNode args) {
+        String value=text(args,"outcome");
+        require(Set.of("failed","partial","successful").contains(value),"Invalid workaround outcome");
+        return value;
+    }
+
+    private ObjectNode findNote(Job job,String kind,String ref) {
+        for(var n:parse(job.getNotes()))
+            if(kind.equals(n.path("kind").asText())&&ref.equals(n.path("id").asText()))return (ObjectNode)n;
+        throw new IllegalArgumentException("Choose a "+kind+" on this job");
+    }
+
+    // Owner gestures use the same validated mutation, snapshots and undo path as approvals.
+    @Transactional
+    public void ownerAction(long project,long id,long revision,String op,JsonNode fields) {
+        selection.lock();
+        conflict(project!=selection.active() || revision!=selection.revision());
+        require(Set.of("update_job_status","resolve_blocker","update_workaround").contains(op),"Unknown action");
+        ObjectNode args=json.createObjectNode().put("projectId",project).put("id",id);
+        for(String key:List.of("status","blockerId","resolution","workaroundId","outcome"))
+            if(fields.has(key))args.set(key,fields.get(key));
+        var request=propose(op,args,"Panel");
+        decide((Long)request.get("requestId"),true);
+    }
+
     @Transactional
     public Map<String,Object> propose(String op,JsonNode args,String actor) {
         selection.lock();
@@ -126,17 +151,26 @@ public class PanelService {
             case "update_job_status" -> a.put("status",Job.Status.parse(text(args,"status")).apiName());
             case "delete_job" -> { }
             case "clear_selection" -> a.set("ids",json.valueToTree(selection.ids(project)));
-            case "add_job_note" -> {
-                String kind=text(args,"kind");
+            case "resolve_blocker","update_workaround" -> {
+                boolean resolve=op.equals("resolve_blocker");
+                String key=resolve?"blockerId":"workaroundId";
+                String ref=text(args,key);
+                var note=findNote(existing(id),resolve?"blocker":"workaround",ref);
+                a.put(key,ref).put("noteText",note.path("text").asText());
+                if(resolve) {
+                    require(!note.has("resolvedAt"),"Blocker already resolved");
+                    a.put("resolution",text(args,"resolution"));
+                } else a.put("outcome",outcome(args));
+            }
+            case "add_job_note","add_blocker","add_workaround" -> {
+                String kind=op.equals("add_job_note")?text(args,"kind"):op.substring(4);
                 require(Set.of("discovery","blocker","workaround","unfinished","missing").contains(kind),"Invalid note kind");
                 a.put("kind",kind).put("text",text(args,"text"));
                 if(kind.equals("workaround")) {
                     String ref=text(args,"blockerId");
-                    boolean found=false;
-                    for(var n:parse(existing(id).getNotes()))
-                        if(n.path("kind").asText().equals("blocker")&&ref.equals(n.path("id").asText()))found=true;
-                    require(found,"Choose a blocker on this job");
-                    a.put("blockerId",ref);
+                    var blocker=findNote(existing(id),"blocker",ref);
+                    require(!blocker.has("resolvedAt"),"Blocker already resolved");
+                    a.put("blockerId",ref).put("outcome",outcome(args));
                 }
             }
             default -> throw new IllegalArgumentException("Unknown tool");
@@ -201,11 +235,23 @@ public class PanelService {
                 if(a.has("title"))job.setTitle(a.get("title").asText());
                 if(a.has("plan"))job.setPlan(a.get("plan").asText());
                 if(a.has("status"))job.setStatus(Job.Status.parse(a.get("status").asText()));
-                if(op.equals("add_job_note")){
+                if(op.equals("resolve_blocker")||op.equals("update_workaround")) {
+                    var notes=(ArrayNode)parse(job.getNotes());
+                    boolean resolve=op.equals("resolve_blocker");
+                    String ref=a.path(resolve?"blockerId":"workaroundId").asText();
+                    var updated=findNote(job,resolve?"blocker":"workaround",ref);
+                    if(resolve) updated.put("resolvedAt",Instant.now().toString()).set("resolution",a.get("resolution"));
+                    else updated.set("outcome",a.get("outcome"));
+                    for(int i=0;i<notes.size();i++)
+                        if(ref.equals(notes.get(i).path("id").asText()))notes.set(i,updated);
+                    job.setNotes(notes.toString());
+                }
+                if(Set.of("add_job_note","add_blocker","add_workaround").contains(op)){
                     var notes=(ArrayNode)parse(job.getNotes());
                     ObjectNode note=notes.addObject().put("id",String.valueOf(request))
                         .put("kind",a.get("kind").asText()).put("text",a.get("text").asText())
                         .put("createdAt",Instant.now().toString());
+                    if(a.has("outcome"))note.set("outcome",a.get("outcome"));
                     if(a.has("blockerId"))note.set("blockerId",a.get("blockerId"));
                     job.setNotes(notes.toString());
                 }

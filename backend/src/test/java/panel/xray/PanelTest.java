@@ -171,13 +171,49 @@ class PanelTest {
         assertEquals(List.of(),selection.set(1L,List.of(),selection.version(1L)).get("ids"));
     }
 
+    @Autowired StatusMigration statusMigration;
+    @Test void blockedUpgradeAndOwnerActions() throws Exception {
+        long id=create();
+        db.execute("alter table jobs drop constraint if exists jobs_status_check");
+        db.execute("alter table jobs add constraint jobs_status_check check(status in ('planned','running','done'))");
+        statusMigration.run(null);
+        statusMigration.run(null);
+        long revision=selection.revision();
+        var fields=mapper.createObjectNode().put("status","blocked");
+        panel.ownerAction(1,id,revision,"update_job_status",fields);
+        assertEquals(id,call("list_jobs",Map.of("status","blocked")).at("/0/id").asLong());
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            ()->panel.ownerAction(1,id,revision,"update_job_status",fields));
+        undo();
+        assertEquals("planned",call("list_jobs",Map.of()).at("/0/status").asText());
+    }
+
+    @Test void attemptsAndExplicitResolution() throws Exception {
+        long other=create(),id=create();
+        apply("add_blocker",Map.of("id",id,"text","First"));
+        String ref=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
+        for(long job:List.of(other,id))assertThrows(IllegalArgumentException.class,()->panel.propose("add_workaround",
+            mapper.valueToTree(Map.of("id",job,"blockerId",ref,"text","test","outcome",job==id?"proposed":"failed")),"test"));
+        apply("add_workaround",Map.of("id",id,"blockerId",ref,"text","try","outcome","failed"));
+        var attempt=call("list_jobs",Map.of()).at("/0/notes/1");
+        assertEquals("failed",attempt.path("outcome").asText());
+        apply("update_workaround",Map.of("id",id,"workaroundId",attempt.get("id").asText(),"outcome","successful"));
+        assertFalse(call("list_jobs",Map.of()).at("/0/notes/0").has("resolvedAt"));
+        apply("resolve_blocker",Map.of("id",id,"blockerId",ref,"resolution","verified"));
+        var notes=call("list_jobs",Map.of()).at("/0/notes");
+        assertEquals("verified",notes.at("/0/resolution").asText());
+        assertEquals("successful",notes.at("/1/outcome").asText());
+        undo();
+        assertFalse(call("list_jobs",Map.of()).at("/0/notes/0").has("resolvedAt"));
+    }
+
     @Test void notesAndUndoPreserveJob() throws Exception {
         long job=create();
         for(String kind:List.of("blocker","discovery","missing","unfinished"))
             apply("add_job_note",Map.of("id",job,"kind",kind,"text","fixture"));
         var notes=call("list_jobs",Map.of()).at("/0/notes");
         assertEquals(4,notes.size());
-        apply("add_job_note",Map.of("id",job,"kind","workaround","text","test","blockerId",notes.get(0).get("id").asText()));
+        apply("add_job_note",Map.of("id",job,"kind","workaround","text","test","outcome","partial","blockerId",notes.get(0).get("id").asText()));
         assertEquals(5,call("list_jobs",Map.of()).at("/0/notes").size());
         undo();
         assertEquals(notes,call("list_jobs",Map.of()).at("/0/notes"));

@@ -8,7 +8,7 @@ import java.time.Instant;
 public class Job {
     public enum Status {
         // Keep the stored name for existing rows and PostgreSQL constraints.
-        planned, running, done;
+        planned, running, blocked, done;
 
         @com.fasterxml.jackson.annotation.JsonValue
         public String apiName() { return this == running ? "inprogress" : name(); }

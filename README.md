@@ -31,15 +31,25 @@ Use **Project** to pick a board, or **+ New project → Create and open** to sta
 5. Open **Details** to read the plan and notes. Filter by blockers, workarounds, unfinished work, coverage discoveries or missing evidence. Choose **Finished** beside **Missing** to see jobs with status `done`. Job filters count distinct jobs. The Ideas count only includes standalone ideas. A workaround references a blocker ID on that same job. Notes are observations, not a claim that a blocker is resolved.
 6. Open **History & undo** for approved actions, their before/after snapshots, and undo records. Undo the latest eligible change per job. Undoing a creation removes the job. Deletion preserves a recoverable snapshot. A restored job only regains its old checkmark if the selection has not changed in the meantime. Undo is recorded, with no redo. Earlier edits cannot be rolled back over newer changes.
 
+## Blockers and job status
+
+Drag a card between **Planned → Inprogress → Blocked → Done** or change Status under Details. A drop updates the job immediately and preserves the checkmark. A stale board is refreshed instead of overwriting a newer decision. Use History & undo to reverse the latest change.
+
+- **Blockers** shows jobs with an open or resolved blocker. **Workarounds** shows jobs with recorded attempts. **Resolved** shows jobs with at least one resolved blocker, even when another remains open. Each filter keeps the same board and counts a job once.
+- Under **Details**, each blocker lists its own attempts. Set the outcome to **Failed**, **Partial** or **Successful**. Older attempts without an outcome show **Outcome not recorded**.
+- **Mark resolved** takes a short explanation. The attempts stay visible. A successful attempt or a status change does not resolve a blocker. Job status is controlled separately.
+
 ## Integration contract
 
-The board and MCP expose `planned`, `inprogress` and `done`. Older clients may still send `running`. PostgreSQL keeps its original stored value so existing jobs and undo records continue to work.
+The board and MCP expose `planned`, `inprogress`, `blocked` and `done`. Older clients may still send `running`. PostgreSQL keeps its original stored value so existing jobs and undo records continue to work.
 
 - Call `list_projects` for project IDs, names and the active flag. To keep a chat on one project even when someone switches the board, pass the numeric `projectId` explicitly. For example, call `create_job` with `{"projectId":2,"title":"Check formatting","plan":"Read the draft."}` after verifying that ID. Without a project ID the server uses the active project at request time. Proposals stay in their original project for approval.
 - `create_project` takes a name. Approve it in the current board and use get_request to read createdProjectId. Creation through MCP keeps the current board open. `list_ideas` reads a project’s ideas. `add_idea` proposes text without any job. Never create a job for an idea.
 - Other direct reads are list_jobs, get_selected_jobs and get_request. Request status is pending, approved or rejected. A successful create request receives a job ID upon approval.
 - create_job, edit_job, delete_job, update_job_status, clear_selection and add_job_note queue proposals. Each response includes a requestId. Use get_request with that id. Do not repeat a pending change. An accepted change can make a different request for the same job stale.
-- add_job_note accepts id, kind and text. Kinds are blocker, workaround, unfinished, discovery and missing. Workarounds require a string blockerId from the job's notes.
+- add_job_note accepts id, kind and text. Kinds are blocker, workaround, unfinished, discovery and missing. Workarounds require a string blockerId from the job's notes and an outcome.
+- `add_blocker(id,text)`, `add_workaround(id,blockerId,text,outcome)`, `update_workaround(id,workaroundId,outcome)` and `resolve_blocker(id,blockerId,resolution)` propose changes. Use job IDs for id and string note IDs from list_jobs for blockerId and workaroundId. Outcomes are failed, partial or successful. Use resolvedAt and resolution to identify closed blockers. Approve each proposal before using its note ID.
+- The owner UI posts to /api/jobs/{id}/action with projectId, current board revision and action (update_job_status, resolve_blocker or update_workaround). Browser-only changes use the same validation and undo history as approved proposals.
 - GET /api/board returns revision, version, projectId, projects, ideas, jobs and pending requests. GET /api/board?since=N returns 204 when unchanged. A changed board still returns the complete snapshot. History loads separately in pages of 30 using GET /api/history?projectId=N. Reload older tabs after upgrading.
 - PUT /api/selection requires projectId, ids and version from the latest board. A stale version returns 409. A single transaction locks the panel state row. Browser writes require a permitted local Origin and X-Panel-Action header. The previous unversioned selection write is intentionally rejected.
 - Each initialized MCP client receives a session ID. History displays the supplied client name and a short session identifier, or an unknown label when unavailable. These are self-reported, not authenticated model identities. No approval tool is exposed through MCP.

@@ -76,7 +76,8 @@ export function createPanel(request, publish) {
       await request(path,'POST',{...fields,projectId})
       ok=true
     } catch (e) {
-      error = e.status===409 ? 'Project changed. Check the active project and try again.'
+      error = path.endsWith('/action') ? (e.status===409 ? 'Board changed. Review the refreshed card and try again.' : 'Could not confirm the job change. Check the card before retrying.')
+        : e.status===409 ? 'Project changed. Check the active project and try again.'
         : e.status===400 ? 'Check your input. Project names must be unique.'
         : 'Could not confirm this change. Check the board before trying again.'
     } finally {

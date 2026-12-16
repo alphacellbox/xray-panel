@@ -6,7 +6,7 @@ import Activity from './Activity'
 import Starfield from './Starfield'
 import './App.css'
 
-const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',unfinished:'Unfinished',idea:'Ideas',discovery:'Discoveries',missing:'Missing',finished:'Finished'}
+const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',resolved:'Resolved',unfinished:'Unfinished',idea:'Ideas',discovery:'Discoveries',missing:'Missing',finished:'Finished'}
 let audio
 function ping(on) {
   try {
@@ -32,8 +32,34 @@ export default function App() {
   const busy = !!(saving||offline||changing)
   const change = (path,fields) => panel.change(path,fields,board.projectId)
   const jobs = (board?.jobs || []).map(job=>job.status==='running' ? {...job,status:'inprogress'} : job)
+  const [drag,setDrag] = useState(null)
+  const [target,setTarget] = useState('')
+  const statuses=['planned','inprogress','blocked','done']
+  function action(id,operation,fields,revision=board.revision) {
+    return change('/jobs/'+id+'/action',{action:operation,revision,...fields})
+  }
+  function endDrag(){
+    setDrag(null)
+    setTarget('')
+  }
+  function startDrag(e,job){
+    if(busy || e.target.closest('button,input,select,textarea,form')){e.preventDefault();return}
+    e.dataTransfer.effectAllowed='move'
+    e.dataTransfer.setData('text/plain',String(job.id))
+    setDrag({id:job.id,status:job.status,project:board.projectId,revision:board.revision})
+  }
+  function accepts(status){
+    return drag && !busy && drag.project===board.projectId && drag.status!==status
+  }
+  function drop(e,status){
+    e.preventDefault()
+    if(accepts(status) && e.dataTransfer.getData('text/plain')===String(drag.id))
+      action(drag.id,'update_job_status',{status},drag.revision)
+    endDrag()
+  }
   function matching(key) {
     if (key==='idea') return board?.ideas || []
+    if (key==='resolved') return jobs.filter(j=>j.notes.some(n=>n.kind==='blocker' && n.resolvedAt))
     if (key==='finished') return jobs.filter(job=>job.status==='done')
     return key ? jobs.filter(j=>j.notes.some(n=>n.kind===key)) : jobs
   }
@@ -68,7 +94,7 @@ export default function App() {
         </div>
       </header>
       {board && <Projects key={'project-'+board.projectId} board={board} busy={busy} change={change}/>}
-      <p className="hint">Select jobs, wait for “Synced”, then ask your AI to read your selection. Approve proposed changes here.</p>
+      <p className="hint">Drag cards to change status. Select jobs, wait for “Synced”, then ask your AI to read your selection. Approve proposed changes here.</p>
       {offline && <p className="error" role="alert">⚠ Panel offline. Displayed information may be outdated. Retrying…</p>}
       {error && <p className="error" role="alert">⚠ {error} <button className="ghost" onClick={panel.dismiss}>Dismiss</button></p>}
       {board && <Activity key={'activity-'+board.projectId} board={board} refresh={panel.refresh} saving={busy}/>}
@@ -82,10 +108,13 @@ export default function App() {
       {filter==='idea' && board
         ? <Ideas key={board.projectId} board={board} busy={busy} change={change}/>
         : <div className="columns" inert={!!(offline||changing)}>
-        {(filter==='finished' ? ['done'] : ['planned','inprogress','done']).map(status=>{
+        {(filter==='finished' && !drag ? ['done'] : statuses).map(status=>{
           const list=visible.filter(j=>j.status===status)
           const n=list.filter(j=>selected.has(j.id)).length
-          return <section key={status} className={'col '+status}>
+          return <section key={status} className={'col '+status+(target===status?' drop-target':'')}
+            onDragOver={e=>{if(accepts(status)){e.preventDefault();e.dataTransfer.dropEffect='move';setTarget(status)}}}
+            onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setTarget('')}}
+            onDrop={e=>drop(e,status)}>
             <div className="col-head">
               <label className="check">
                 <input type="checkbox" checked={n>0&&n===list.length} disabled={!list.length}
@@ -95,7 +124,8 @@ export default function App() {
               </label>
               <h2>{status}</h2><span className="pill">{list.length}</span>
             </div>
-            {list.map(job=><JobCard key={job.id} job={job} checked={selected.has(job.id)}
+            {list.map(job=><JobCard key={job.id} job={job} statuses={statuses} action={action} busy={busy}
+              onDragStart={e=>startDrag(e,job)} onDragEnd={endDrag} checked={selected.has(job.id)}
               onToggle={id=>toggle([id])} now={now} selectedAt={selected.has(job.id)?job.selectedAt:null}/>)}
             {!list.length && <div className="empty">{!board?'Waiting for jobs…':filter?'No matching jobs':'No jobs yet'}</div>}
           </section>

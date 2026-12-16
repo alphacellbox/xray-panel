@@ -109,7 +109,7 @@ public class McpController {
     private ObjectNode toolsList() {
         ObjectNode r = om.createObjectNode();
         ArrayNode a = r.putArray("tools");
-        String st = "{\"type\":\"string\",\"enum\":[\"planned\",\"inprogress\",\"done\"]}";
+        String st = "{\"type\":\"string\",\"enum\":[\"planned\",\"inprogress\",\"blocked\",\"done\"]}";
         tool(a,"list_projects","List project IDs and names. The active project is the default for jobs and ideas.","{}");
         tool(a,"create_project","Propose a new project. Approval does not switch the owner view. Check get_request for createdProjectId.",
             "{\"name\":{\"type\":\"string\"}}","name");
@@ -121,7 +121,7 @@ public class McpController {
         tool(a, "create_job", "Save a new job in the panel. Only call after the user approved it. Default status is planned.",
                 "{\"title\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"},\"status\":" + st + "}",
                 "title", "plan");
-        tool(a, "update_job_status", "Change a job's status (planned, inprogress or done).",
+        tool(a, "update_job_status", "Change a job's status (planned, inprogress, blocked or done).",
                 "{\"id\":{\"type\":\"integer\"},\"status\":" + st + "}", "id", "status");
         tool(a, "get_selected_jobs", "Get the jobs the user ticked on the panel page right now. Returns selectionChangedAt (when the selection last changed), count, and the full jobs, each with selectedAt (when it was ticked).", "{}");
         tool(a, "clear_selection", "Untick all jobs on the panel. Only call when the user asks.", "{}");
@@ -129,8 +129,19 @@ public class McpController {
                 "{\"id\":{\"type\":\"integer\"}}", "id");
         tool(a, "edit_job", "Change a job's title and/or plan.",
                 "{\"id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"}}", "id");
-        tool(a,"add_job_note","Record a job note. For a workaround supply the blockerId string from the same job.",
-            "{\"id\":{\"type\":\"integer\"},\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"unfinished\",\"discovery\",\"missing\"]},\"text\":{\"type\":\"string\"},\"blockerId\":{\"type\":\"string\"}}","id","kind","text");
+        String outcome="{\"type\":\"string\",\"enum\":[\"failed\",\"partial\",\"successful\"]}";
+        String job="{\"id\":{\"type\":\"integer\"},";
+        String str="{\"type\":\"string\"}";
+        tool(a,"add_blocker","Record an open blocker on job id. Job status is separate.",
+            job+"\"text\":"+str+"}","id","text");
+        tool(a,"add_workaround","Record an attempt under a blocker on this job. Successful does not resolve the blocker.",
+            job+"\"text\":"+str+",\"blockerId\":"+str+",\"outcome\":"+outcome+"}","id","text","blockerId","outcome");
+        tool(a,"update_workaround","Set a workaround outcome using the workaround note ID on this job.",
+            job+"\"workaroundId\":"+str+",\"outcome\":"+outcome+"}","id","workaroundId","outcome");
+        tool(a,"resolve_blocker","Resolve one blocker with an explanation. Use the blocker note ID from list_jobs.",
+            job+"\"blockerId\":"+str+",\"resolution\":"+str+"}","id","blockerId","resolution");
+        tool(a,"add_job_note","Record a job note. Workarounds require blockerId and outcome.",
+            job+"\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"unfinished\",\"discovery\",\"missing\"]},\"text\":"+str+",\"blockerId\":"+str+",\"outcome\":"+outcome+"}","id","kind","text");
         tool(a,"get_request","Check whether a change was approved, rejected or is still pending.",
             "{\"id\":{\"type\":\"integer\"}}","id");
         return r;

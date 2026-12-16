@@ -59,6 +59,15 @@ public class JobController {
         browser(origin,header);
         panel.addIdea(input.projectId(),input.text());
     }
+    @PostMapping("/jobs/{id}/action")
+    public void ownerAction(@PathVariable long id,@RequestBody com.fasterxml.jackson.databind.JsonNode input,
+            @RequestHeader("Origin") String origin,@RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        var revision=input.path("revision");
+        if(!revision.isIntegralNumber()||!revision.canConvertToLong())throw new IllegalArgumentException();
+        panel.ownerAction(PanelService.number(input,"projectId"),id,revision.asLong(),input.path("action").asText(),input);
+    }
+
     @PutMapping("/selection")
     public Map<String,Object> setSelection(@RequestBody SelectionInput input,@RequestHeader("Origin") String origin,
             @RequestHeader("X-Panel-Action") String header){

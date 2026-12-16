@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { request } from './panel'
 
-const names = {create_project:'Create project', move_job:'Move job', add_idea:'Add idea',create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
+const names = {add_blocker:'Add blocker',add_workaround:'Add workaround',resolve_blocker:'Resolve blocker',
+  update_workaround:'Update workaround',create_project:'Create project', move_job:'Move job', add_idea:'Add idea',create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
   delete_job:'Delete job', clear_selection:'Clear selection', add_job_note:'Add note', undo:'Undo'}
 const time = t => new Date(t).toLocaleString()
 
@@ -17,8 +18,12 @@ function Snapshot({ data }) {
     {data.status && <div>Status · {data.status==='running'?'inprogress':data.status}</div>}
     {data.plan && <p>{data.plan}</p>}
     {data.kind && <p>{data.kind} {data.blockerId && ' · blocker #'+data.blockerId} · {data.text}</p>}
+    {data.noteText && <p>#{data.blockerId || data.workaroundId} · {data.noteText}</p>}
+    {data.outcome && <p>Outcome · {data.outcome}</p>}
+    {data.resolution && <p>Resolution · {data.resolution}</p>}
     {data.ids && <Snapshot data={data.ids}/>}
-    {data.notes?.map(n=><p key={n.id}>#{n.id} · {n.kind} · {n.text}</p>)}
+    {data.notes?.map(n=><p key={n.id}>#{n.id} · {n.kind} · {n.text}
+      {n.blockerId && ' · B-'+n.blockerId}{n.outcome && ' · '+n.outcome}{n.resolution && ' · Resolved · '+n.resolution}</p>)}
   </>
 }
 
