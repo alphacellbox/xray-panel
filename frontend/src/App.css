@@ -131,8 +131,22 @@ main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
 .problem .ghost{font-size:11px;padding:6px 9px;margin:8px 5px 0 0}
 .problem textarea{display:block;margin-top:9px;width:100%;box-sizing:border-box;background:#111c2b;border:1px solid #42516a;border-radius:6px;color:#edf5ff;padding:7px;font:inherit}
 .problem,.attempt{min-width:0;overflow-wrap:anywhere}
-.attempt{position:relative;margin:9px 0 0 5px;padding:4px 0 4px 15px;border-left:1px solid #53617b}
-.attempt:before{content:'';position:absolute;left:0;top:15px;width:10px;border-top:1px solid #53617b}
+.job-card__notes.blocker-tree{margin-top:12px;cursor:auto}
+.blocker-tree .problem{padding:10px;font-size:12px;line-height:1.55}
+.blocker-title{white-space:pre-wrap;color:#edf3ff}
+.blocker-state{margin:3px 0;color:#c7d4e8}
+.attempt{position:relative;margin-left:5px;padding:6px 0 2px 30px}
+.attempt:before,.attempt:after{content:'';position:absolute;top:0;left:0;border-left:1.5px solid #76859e;height:100%}
+.attempt:after{height:15px;width:12px;border-bottom:1.5px solid #76859e}
+.attempt:not(:has(~ .attempt)):before{display:none}
+.attempt-dot{position:absolute;top:10px;left:16px;width:10px;height:10px;border-radius:50%;background:currentColor;box-shadow:inset 0 2px 3px #ffffff50,0 0 8px color-mix(in srgb,currentColor 22%,transparent)}
+.attempt.unknown{color:#a8b5c9}
+.attempt-text{color:#e0e8f7;white-space:pre-wrap}
+.attempt-text strong,.blocker-title strong{white-space:nowrap;color:#f5f7ff}
+.attempt .problem-head{margin:5px 0}
+.attempt.failed .attempt-text span{color:#ff8698}
+.attempt.partial .attempt-text span{color:#ffd174}
+.attempt.successful .attempt-text span{color:#60e4a7}
 .problem .resolution{margin-top:10px;border-top:1px solid #355448;padding-top:8px;color:#65e6ae;font-size:11px}
 .filter.resolved{--accent:var(--done)}
 .job-card :is(.open,.failed){color:#ff8698}

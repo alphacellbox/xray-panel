@@ -2,29 +2,17 @@ import { useState, useEffect } from 'react'
 import { createPanel, request } from './panel'
 import { Projects, Ideas } from './Projects'
 import JobCard from './JobCard'
+import { Notice } from './Notice'
+import { useNotices } from './useNotices'
 import Activity from './Activity'
 import Starfield from './Starfield'
 import './App.css'
 
 const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',resolved:'Resolved',unfinished:'Unfinished',idea:'Ideas',discovery:'Discoveries',missing:'Missing',finished:'Finished'}
-let audio
-function ping(on) {
-  try {
-    audio ||= new AudioContext()
-    const o = audio.createOscillator(), g = audio.createGain()
-    o.frequency.value = on ? 880 : 520
-    g.gain.setValueAtTime(0.04,audio.currentTime)
-    g.gain.exponentialRampToValueAtTime(0.0001,audio.currentTime+0.14)
-    o.connect(g).connect(audio.destination)
-    o.start()
-    o.stop(audio.currentTime+0.15)
-  } catch { /* optional sound */ }
-}
-
 export default function App() {
   const [{ board, selected, error, saving, offline, changing }, publish] = useState({selected:new Set()})
   const [panel] = useState(()=>createPanel(request,publish))
-  const [sound,setSound] = useState(()=>localStorage.getItem('xray-sound')==='1')
+  const {notice,dismiss,announce,sound,toggleSound}=useNotices(board,offline,error)
   const [now,setNow] = useState(Date.now)
   const [choice,setChoice] = useState({})
   const filter = choice.project===board?.projectId ? choice.value : ''
@@ -74,30 +62,25 @@ export default function App() {
     const next = new Set(panel.current())
     const add = ids.some(id=>!next.has(id))
     ids.forEach(id=>add ? next.add(id) : next.delete(id))
-    if (sound) ping(add)
     panel.choose(next)
-  }
-  function toggleSound() {
-    localStorage.setItem('xray-sound',sound?'0':'1')
-    if (!sound) ping(true)
-    setSound(!sound)
   }
   return <>
     <Starfield/>
+    <Notice notice={notice} dismiss={dismiss}/>
     <main>
       <header>
         <h1><span>X-Ray</span> Panel</h1>
         <div className="toolbar">
           <div className={'selected-count '+(selected.size?'on':'')}>{selected.size} selected</div>
           {selected.size>0 && <button className="ghost" disabled={offline||changing} onClick={()=>panel.choose([])}>Clear selection</button>}
-          <button className={'ghost '+(sound?'active':'')} onClick={toggleSound}>Sound {sound?'on':'off'}</button>
+          <button className={'ghost '+(sound?'active':'')} onClick={toggleSound} aria-pressed={sound} title="Quiet ocean sound after 500 ms of calm">Sound {sound?'on':'off'}</button>
         </div>
       </header>
       {board && <Projects key={'project-'+board.projectId} board={board} busy={busy} change={change}/>}
       <p className="hint">Drag cards to change status. Select jobs, wait for “Synced”, then ask your AI to read your selection. Approve proposed changes here.</p>
       {offline && <p className="error" role="alert">⚠ Panel offline. Displayed information may be outdated. Retrying…</p>}
       {error && <p className="error" role="alert">⚠ {error} <button className="ghost" onClick={panel.dismiss}>Dismiss</button></p>}
-      {board && <Activity key={'activity-'+board.projectId} board={board} refresh={panel.refresh} saving={busy}/>}
+      {board && <Activity key={'activity-'+board.projectId} board={board} announce={announce} refresh={panel.refresh} saving={busy}/>}
       <nav className="filters" aria-label="Project views">
         {Object.entries(filters).map(([key,label])=>
           <button key={key} className={'filter '+key} aria-pressed={key===filter} onClick={()=>setFilter(key)}>

@@ -1,0 +1,76 @@
+"""Visible Chromium with a synthetic board. No requests reach the real API."""
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+import json
+
+dist=Path(__file__).resolve().parents[1]/'frontend'/'dist'
+notes=[dict(id='1',kind='blocker',text='Database connection failed')]
+for i,(outcome,text) in enumerate(zip(['failed','partial','successful'],['Restart database','Temporary database','Correct configuration']),2):
+    notes.append(dict(id=str(i),kind='workaround',blockerId='1',outcome=outcome,text=text))
+job=dict(id=14,title='Sync database',status='blocked',notes=notes,plan='Check the connection.',selected=False)
+board=dict(version=0,revision=1,projectId=1,projects=[dict(id=1,name='Demo')],jobs=[job],ideas=[],pending=[])
+def intercept(route):
+    url=route.request.url.split('?')[0]
+    if url.endswith('/api/board'):
+        return route.fulfill(json=board)
+    if url.endswith('/api/selection'):
+        job['selected']=14 in route.request.post_data_json['ids']
+        board['version']+=1
+        board['revision']+=1
+        return route.fulfill(json=dict(version=board['version'],ids=[14] if job['selected'] else []))
+    if url.startswith('http://localhost:5173/'):
+        path=(dist/(url.split('5173/')[1] or 'index.html')).resolve()
+        if path.is_relative_to(dist) and path.is_file():
+            if path.suffix=='.js':
+                return route.fulfill(body=path.read_text(encoding='utf8').replace('http://127.0.0.1:8090/api','http://localhost:5173/api'),content_type='application/javascript')
+            return route.fulfill(path=path)
+    route.abort()
+
+with sync_playwright() as pw:
+    w=pw.chromium.launch(headless=False,args=['--window-position=10,10'])
+    page=w.new_page(viewport={'width':1460,'height':870})
+    page.set_default_timeout(8000)
+    page.route('**/*',intercept)
+    page.add_init_script("""window.samples=[]
+    const start=AudioBufferSourceNode.prototype.start
+    const connect=AudioBufferSourceNode.prototype.connect
+    AudioBufferSourceNode.prototype.connect=function(dest){this.output=dest;return connect.apply(this,arguments)}
+    AudioBufferSourceNode.prototype.start=function(){
+      let samples=this.buffer.getChannelData(0)
+      window.samples.push({duration:this.buffer.duration,gain:this.output.gain.value,peak:Math.max(...samples.map(Math.abs))})
+      this.output.disconnect()
+      return start.apply(this,arguments)
+    }""")
+    page.goto('http://localhost:5173/',wait_until='domcontentloaded')
+    expect(page.locator('.attempt')).to_have_count(3)
+    expect(page.locator('.attempt-text')).to_have_text(['W-02 — Restart database · Failed','W-03 — Temporary database · Partial','W-04 — Correct configuration · Successful'])
+    expect(page.locator('.ocean-notice')).to_have_count(0)
+    page.locator('article h3').click()
+    expect(page.locator('.ocean-copy strong')).to_have_text('Selection saved')
+    page.wait_for_function('window.samples.length===1')
+    assert abs(page.evaluate('window.samples[0].gain')-.4)<.001
+    board['pending']=[dict(id=99,operation='add_blocker',args=dict(currentTitle='Sync database',text='Test'),createdAt='2026-12-17T08:00:00Z')]
+    board['revision']+=1
+    expect(page.locator('.ocean-copy strong')).to_have_text('Approval needed',timeout=7500)
+    page.wait_for_function('window.samples.length===2')
+    samples=page.evaluate('window.samples')
+    assert samples[1]['gain']==1 and all(0<s['peak']<=.0451 and s['duration']<=.5 for s in samples)
+    assert page.locator('.ocean-notice').evaluate("e=>getComputedStyle(e).animationName")=='tide-enter'
+    page.wait_for_timeout(750)
+    out=dist.parents[1]/'.agent-state'
+    if out.exists():
+        page.locator('article').screenshot(path=out/'ocean-card.png')
+        page.locator('.ocean-notice').screenshot(path=out/'ocean-note.png')
+    page.get_by_label('Dismiss notification').click()
+    page.get_by_role('button',name='Sound on').click()
+    page.emulate_media(reduced_motion='reduce')
+    page.set_viewport_size(dict(width=360,height=810))
+    expect(page.locator('.ocean-copy strong')).to_have_text('Sound muted')
+    assert page.locator('.ocean-notice').evaluate("e=>getComputedStyle(e).animationName")=='none'
+    page.locator('article h3').click()
+    expect(page.locator('.ocean-copy strong')).to_have_text('Selection saved')
+    assert page.evaluate('window.samples.length')==2
+    assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    expect(page.locator('.ocean-notice')).to_have_count(0)
+    print('Tree, animation, reduced motion, dismissal, timeout, mute and audio passed',samples)
+    w.close()

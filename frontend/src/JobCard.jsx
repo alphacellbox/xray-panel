@@ -12,7 +12,7 @@ function dateText(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function Blocker({note,attempts,job,action,busy}) {
+function Blocker({note,attempts,job,action,busy,expanded}) {
   const [editing,setEditing]=useState(false)
   const [resolution,setResolution]=useState('')
   async function resolve(e) {
@@ -23,24 +23,27 @@ function Blocker({note,attempts,job,action,busy}) {
     }
   }
   return <li className="problem">
-    <div className="problem-head">
-      <strong>B-{note.id}</strong>
-      <span className={note.resolvedAt?'resolved':'open'}>{note.resolvedAt?'Resolved':'Open'}</span>
+    <div className="blocker-title"><strong>B-{String(note.id).padStart(2,'0')}</strong> — {note.text}</div>
+    <div className="blocker-state">
+      <strong className={note.resolvedAt?'resolved':'open'}>{note.resolvedAt?'Resolved':'Open'}</strong> · Job #{job.id}
+      {expanded && note.createdAt && <small> · {dateText(note.createdAt)}</small>}
     </div>
-    <p>{note.text}</p>
-    <small>Job #{job.id} · {dateText(note.createdAt)}</small>
-    {attempts.map(w=><div key={w.id} className="attempt">
-      <div className="problem-head">
-        <strong>W-{w.id}</strong>
+    {attempts.map(w=><div key={w.id} className={'attempt '+(w.outcome || 'unknown')}>
+      <span className="attempt-dot" aria-hidden="true"/>
+      <div className="attempt-text">
+        <strong>W-{String(w.id).padStart(2,'0')}</strong> — {w.text} · <span>{w.outcome ? w.outcome[0].toUpperCase()+w.outcome.slice(1) : 'Outcome not recorded'}</span>
+      </div>
+      {expanded && <div className="problem-head">
+        <small>{dateText(w.createdAt)}</small>
         <select aria-label={'Outcome for W-'+w.id} className={w.outcome || ''} value={w.outcome || ''} disabled={busy}
           onChange={e=>action(job.id,'update_workaround',{workaroundId:w.id,outcome:e.target.value})}>
           {!w.outcome && <option value="" disabled>Outcome not recorded</option>}
           <option value="failed">Failed</option><option value="partial">Partial</option><option value="successful">Successful</option>
         </select>
-      </div>
-      <p>{w.text}</p><small>{dateText(w.createdAt)}</small>
+      </div>}
     </div>)}
     {note.resolvedAt ? <div className="resolution"><strong>Resolved · {dateText(note.resolvedAt)}</strong><p>{note.resolution}</p></div>
+      : !expanded ? null
       : editing ? <form onSubmit={resolve}>
         <textarea aria-label="Resolution" placeholder="How was this resolved?" required value={resolution} onChange={e=>setResolution(e.target.value)}/>
         <button className="ghost" disabled={busy||!resolution.trim()}>Resolve</button>
@@ -80,6 +83,10 @@ export default function JobCard({ job, statuses, action, busy, onDragStart, onDr
         {updated && <span className="job-card__date">Updated {dateText(updated)}</span>}
         {selectedTime !== null && <span className="job-card__date">Selected {selectedTime}m ago</span>}
       </div>
+      {!!blockers.length && <ul className="job-card__notes blocker-tree" onClick={e=>e.stopPropagation()}>
+        {blockers.map(note=><Blocker key={note.id} note={note} job={job} expanded={expanded}
+          attempts={attempts.filter(w=>w.blockerId===note.id)} action={action} busy={busy}/>)}
+      </ul>}
       <button className="job-card__expand" type="button" aria-expanded={expanded} onClick={(e) => { e.stopPropagation(); setExpanded((open) => !open); }}>
         {expanded ? 'Hide details' : `Details${notes.length ? ` · ${notes.length}` : ''}`}<span aria-hidden="true">{expanded ? '−' : '+'}</span>
       </button>
@@ -90,12 +97,10 @@ export default function JobCard({ job, statuses, action, busy, onDragStart, onDr
           </select>
         </label>
         {job.plan && <p className="job-card__detail-text">{job.plan}</p>}
-        {notes.length ? <ul className="job-card__notes">{blockers.map(note=>
-          <Blocker key={note.id} note={note} job={job} attempts={attempts.filter(w=>w.blockerId===note.id)} action={action} busy={busy}/>
-        )}{other.map((note) => <li key={note.id}>
+        {other.length ? <ul className="job-card__notes">{other.map((note) => <li key={note.id}>
           <div className="job-card__note-head"><span className={`job-card__note-kind job-card__note-kind--${note.kind}`}>#{note.id} · {noteLabels[note.kind] || note.kind}</span>{note.createdAt && <time>{dateText(note.createdAt)}</time>}</div>
           <p>{note.text}</p>{note.blockerId && <small>Blocker · {note.blockerId}</small>}
-        </li>)}</ul> : <p className="job-card__empty">No notes yet.</p>}
+        </li>)}</ul> : !notes.length && <p className="job-card__empty">No notes yet.</p>}
       </section>}
     </article>
   );

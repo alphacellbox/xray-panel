@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { request } from './panel'
 
-const names = {add_blocker:'Add blocker',add_workaround:'Add workaround',resolve_blocker:'Resolve blocker',
-  update_workaround:'Update workaround',create_project:'Create project', move_job:'Move job', add_idea:'Add idea',create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
-  delete_job:'Delete job', clear_selection:'Clear selection', add_job_note:'Add note', undo:'Undo'}
+import { names } from './notices'
+
 const time = t => new Date(t).toLocaleString()
 
 function Snapshot({ data }) {
@@ -27,13 +26,16 @@ function Snapshot({ data }) {
   </>
 }
 
-export default function Activity({ board, refresh, saving }) {
+export default function Activity({ board, refresh, saving, announce }) {
   const [open, setOpen] = useState(false)
   const [history, setHistory] = useState([])
   const [more, setMore] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
+  useEffect(()=>{
+    if(error) announce([{title:'Panel alert',detail:error,tone:'danger'}])
+  },[error,announce])
   const serial = useRef(0)
   async function load(projectId,cursor) {
     const ticket = ++serial.current
@@ -55,6 +57,8 @@ export default function Activity({ board, refresh, saving }) {
     setError(''); setBusy(true); setMessage('')
     try {
       await request(path, 'POST')
+      if(path.includes('/undo')) announce([{title:'Change undone',detail:'Previous state restored',tone:'info'}])
+      if(path.endsWith('reject')) announce([{title:'Request declined',detail:'No changes applied',tone:'quiet'}])
       setMessage(path.endsWith('reject') ? 'Request declined.' : 'Change saved to history.')
     } catch (e) {
       setError(e.status === 409 ? 'That request is outdated. Decline it and ask for a fresh proposal.' :

@@ -1,0 +1,35 @@
+.notice-layer{position:fixed;inset:0 0 auto;z-index:30;display:grid;justify-items:center;pointer-events:none;padding: max(14px,env(safe-area-inset-top)) 12px 0}
+.ocean-notice{
+  --tint:#65dfeb;position:relative;isolation:isolate;overflow:hidden;display:flex;align-items:center;
+  gap:12px;padding:12px 10px 12px 14px;width:min(100%,428px);min-width:0;border-radius:18px;
+  color:#f1f7ff;background:linear-gradient(108deg,color-mix(in srgb,var(--tint) 12%,#0a1422),#0c1422 73%);
+  border:1px solid color-mix(in srgb,var(--tint) 34%,#253141);
+  box-shadow:0 12px 42px #0009,0 0 26px color-mix(in srgb,var(--tint) 10%,transparent),inset 0 1px 0 #ffffff12;
+  animation:tide-enter .62s cubic-bezier(.18,.85,.22,1.08) both
+}
+.ocean-notice.tone-danger{--tint:#ff8597}
+.ocean-notice.tone-good{--tint:#62edb8}
+.ocean-notice.tone-waiting{--tint:#ffca78}
+.ocean-notice.tone-idea{--tint:#c8adff}
+.ocean-notice.tone-quiet{--tint:#8db3e6}
+.ocean-symbol{flex:none;position:relative;display:grid;place-items:center;width:38px;height:38px;color:var(--tint);border-radius:50%;background:color-mix(in srgb,var(--tint) 10%,transparent)}
+.ocean-symbol:before,.ocean-symbol:after{content:"";position:absolute;inset:0;border-radius:50%;border:1px solid;opacity:0;animation:tide-ring 1.55s .22s ease-out}
+.ocean-symbol:after{animation-delay:.55s}
+.ocean-copy{flex:1;min-width:0;display:grid;gap:4px;text-align:left}
+.ocean-copy strong{font-size:14px;line-height:1.3}
+.ocean-copy span{color:#bdcfe2;font-size:12px;line-height:1.4;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.ocean-notice b{font-size:12px;color:var(--tint)}
+.ocean-notice button{pointer-events:auto;cursor:pointer;flex:none;background:none;border:none;color:#adbed3;font-size:20px;width:30px;height:32px;border-radius:9px}
+.ocean-notice button:hover,.ocean-notice button:focus-visible{background:#ffffff12;color:white}
+.ocean-notice i{position:absolute;bottom:0;left:0;width:100%;height:2px;background:linear-gradient(90deg,transparent,var(--tint));transform-origin:left;animation:tide-drain linear forwards}
+@keyframes tide-enter{0%{opacity:0;transform:translateY(calc(-100% - 22px)) scale(.94)}65%{opacity:1;transform:translateY(5px)}100%{transform:translateY(0)}}
+@keyframes tide-ring{0%{transform:scale(.8);opacity:.55}100%{transform:scale(1.8);opacity:0}}
+@keyframes tide-drain{to{transform:scaleX(0)}}
+@media(prefers-reduced-motion:reduce){
+  .ocean-notice,.ocean-symbol:before,.ocean-symbol:after,.ocean-notice i{animation:none}
+}
+
+@media(prefers-reduced-motion:no-preference){
+  .ocean-notice.leaving{animation:tide-exit .26s ease-in forwards}
+  @keyframes tide-exit{to{opacity:0;transform:translateY(-18px) scale(.98)}}
+}

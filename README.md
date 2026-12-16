@@ -31,12 +31,20 @@ Use **Project** to pick a board, or **+ New project → Create and open** to sta
 5. Open **Details** to read the plan and notes. Filter by blockers, workarounds, unfinished work, coverage discoveries or missing evidence. Choose **Finished** beside **Missing** to see jobs with status `done`. Job filters count distinct jobs. The Ideas count only includes standalone ideas. A workaround references a blocker ID on that same job. Notes are observations, not a claim that a blocker is resolved.
 6. Open **History & undo** for approved actions, their before/after snapshots, and undo records. Undo the latest eligible change per job. Undoing a creation removes the job. Deletion preserves a recoverable snapshot. A restored job only regains its old checkmark if the selection has not changed in the meantime. Undo is recorded, with no redo. Earlier edits cannot be rolled back over newer changes.
 
+## Notifications
+
+The top banner shows confirmed changes to jobs, selections, ideas, requests and project state, plus connection problems. Nearby changes share one banner and a count. It dismisses automatically or with ×. Reduced motion follows the browser setting.
+
+Sound uses a soft 480 ms wave generated on the device. Checkbox changes use 40% of normal gain. After a sound, the next one needs 500 ms without another event. Sound on/off is remembered in this browser. Interact with the panel once to allow audio. Initial data and unchanged refreshes are silent.
+
+The panel compares active project snapshots about every three seconds. Changes that cancel each other between refreshes may not appear. These banners are transient and do not replace History.
+
 ## Blockers and job status
 
 Drag a card between **Planned → Inprogress → Blocked → Done** or change Status under Details. A drop updates the job immediately and preserves the checkmark. A stale board is refreshed instead of overwriting a newer decision. Use History & undo to reverse the latest change.
 
 - **Blockers** shows jobs with an open or resolved blocker. **Workarounds** shows jobs with recorded attempts. **Resolved** shows jobs with at least one resolved blocker, even when another remains open. Each filter keeps the same board and counts a job once.
-- Under **Details**, each blocker lists its own attempts. Set the outcome to **Failed**, **Partial** or **Successful**. Older attempts without an outcome show **Outcome not recorded**.
+- Each job card shows a branch for every workaround under its blocker, even when collapsed. Open **Details** to edit outcomes or resolve a blocker. Set the outcome to **Failed**, **Partial** or **Successful**. Older attempts without an outcome show **Outcome not recorded**.
 - **Mark resolved** takes a short explanation. The attempts stay visible. A successful attempt or a status change does not resolve a blocker. Job status is controlled separately.
 
 ## Integration contract
@@ -58,7 +66,7 @@ The board and MCP expose `planned`, `inprogress`, `blocked` and `done`. Older cl
 
 ## Tests
 
-Run `node --test tests/selection.test.mjs` and `powershell -NoProfile -File tests/lifecycle.ps1` from the root. In frontend run `npm ci`, `npm run lint` and `npm run build`.
+Run `node --test tests/selection.test.mjs tests/notices.test.mjs` and `powershell -NoProfile -File tests/lifecycle.ps1` from the root. In frontend run `npm ci`, `npm run lint` and `npm run build`. With Python Playwright and Chromium available, run `python tests/notifications.py` from the root to check the built UI against synthetic data. The test disconnects audio output while measuring the waveform.
 
 The backend tests are opt-in. They need a **disposable** PostgreSQL server listening only on 127.0.0.1 port 55948, database xray_panel_test, user paneltest, password test-only, with permission to create a fresh schema. Each run uses its own generated schema. Keep the test server separate from production. In PowerShell set the following for the current shell and run from backend.
 
