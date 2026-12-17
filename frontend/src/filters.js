@@ -1,9 +1,10 @@
-export const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',resolved:'Resolved',idea:'Ideas',discovery:'Discoveries',missing:'Missing',finished:'Finished'}
+export const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds',resolved:'Resolved',idea:'Ideas',discovery:'Discoveries',finished:'Finished'}
 
 export function toggleFilter(active,key) {
   if(!key) return []
   if(active.includes(key)) return active.filter(k=>k!==key)
-  return key==='idea' || active.includes('idea') ? [key] : [...active,key]
+  const separate=k=>k==='idea'||k==='archived'
+  return separate(key) || active.some(separate) ? [key] : [...active,key]
 }
 
 export function matches(job,key) {

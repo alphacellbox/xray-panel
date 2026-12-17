@@ -39,12 +39,17 @@ class PanelTest {
     @BeforeEach void fixture() throws Exception {
         assertEquals("xray_panel_test",db.queryForObject("select current_database()",String.class));
         assertEquals(schema,db.queryForObject("select current_schema()",String.class));
+        db.update("delete from panel_bindings");
+        db.update("delete from panel_governance where scope<>0");
+        db.update("update panel_governance set rules='{}', revision=0");
         db.update("delete from panel_requests");
+        db.update("delete from panel_events");
         db.update("delete from panel_history");
         db.update("delete from jobs");
         db.update("delete from panel_ideas");
         db.update("update panel_state set active_project=1");
         db.update("delete from panel_projects where id<>1");
+        db.update("update panel_projects set ai_actions='[]'");
         var resp=mvc.perform(post("/mcp").contentType("application/json").content("""
            {"id":1,"method":"initialize","params":{"clientInfo":{"name":"Codex-test"}}}
            """)).andReturn().getResponse();
@@ -87,12 +92,209 @@ class PanelTest {
         var log=java.nio.file.Files.createTempFile("panel-browser-", ".log");
         var process=new ProcessBuilder("python","-u","-X","utf8","../tests/browser.py",String.valueOf(port))
             .redirectErrorStream(true).redirectOutput(log.toFile()).start();
-        if(!process.waitFor(75, TimeUnit.SECONDS)){
+        if(!process.waitFor(110, TimeUnit.SECONDS)){
             process.destroyForcibly();
             fail("Browser timed out. See "+log);
         }
         var result=java.nio.file.Files.readString(log);
         assertEquals(0,process.exitValue(),result);
+    }
+
+    @Test void ideaLifecycleIsScopedAndRecoverable() throws Exception {
+        panel.addIdea(1L,"Original");
+        long id=call("list_ideas",Map.of()).at("/0/id").asLong();
+        var args=Map.of("projectId",1L,"id",id);
+        long stale=propose("delete_idea",args);
+        apply("archive_idea",args);
+        assertTrue(call("list_ideas",Map.of()).isEmpty());
+        assertEquals(id,call("list_ideas",Map.of("archived",true)).at("/0/id").asLong());
+        assertEquals(409,browser("requests/"+stale+"/approve"));
+        panel.permissions(1,panel.permissionRevision(1),List.of("restore_idea","delete_idea"));
+        assertEquals("approved",call("restore_idea",args).path("status").asText());
+        assertEquals("approved",call("delete_idea",args).path("status").asText());
+        long deleted=latest();
+        assertTrue((Boolean)panel.history(null,null).getFirst().get("canUndo"));
+        assertThrows(IllegalArgumentException.class,()->panel.propose("purge_idea",mapper.valueToTree(args),"test"));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            ()->panel.ownerIdea(1,id,selection.revision(),"purge_idea",mapper.createObjectNode().put("confirmText","Wrong")));
+        panel.switchTo(1L,null,"Elsewhere");
+        assertThrows(IllegalArgumentException.class,()->panel.propose("delete_idea",mapper.valueToTree(Map.of("id",id)),"test"));
+        assertEquals(409,browser("history/"+deleted+"/undo"));
+        panel.switchTo(selection.active(),1L,null);
+        undo();
+        assertEquals(id,call("list_ideas",Map.of()).at("/0/id").asLong());
+        assertEquals(409,browser("history/"+deleted+"/undo"));
+    }
+
+    @Test void ownerEventsReplayOncePerCursorWithoutAutomaticEcho() throws Exception {
+        long job=create();
+        var head=call("get_events",Map.of("projectId",1));
+        assertTrue(head.get("events").isEmpty());
+        long cursor=head.get("cursor").asLong();
+        assertTrue(cursor>0);
+        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
+        undo();
+        apply("update_job_status",Map.of("id",job,"status","inprogress"));
+        long rejected=propose("delete_job",Map.of("id",job));
+        assertEquals(200,browser("requests/"+rejected+"/reject"));
+        panel.permissions(1,panel.permissionRevision(1),List.of("update_job_status"));
+        assertEquals("approved",call("update_job_status",Map.of("id",job,"status","done","verify","Synthetic check passed","discoveries","None")).path("status").asText());
+        var query=Map.of("projectId",1,"after",cursor);
+        var page=call("get_events",query);
+        assertEquals(page,call("get_events",query));
+        assertEquals(5,page.get("events").size());
+        assertEquals("paused",page.at("/events/0/payload/to").asText());
+        assertEquals("paused",page.at("/events/1/payload/from").asText());
+        assertEquals("inprogress",page.at("/events/2/payload/to").asText());
+        assertEquals("rejected",page.at("/events/3/payload/decision").asText());
+        assertEquals("permissions",page.at("/events/4/payload/type").asText());
+        assertTrue(call("get_events",Map.of("after",page.get("cursor"))).get("events").isEmpty());
+        panel.switchTo(1L,null,"Other");
+        assertTrue(call("get_events",Map.of("after",0)).get("events").isEmpty());
+        assertEquals(page,call("get_events",query));
+    }
+
+    @Test void archiveRestoreAndPurgeAreScopedAndPermanent() throws Exception {
+        long id=create(),other=create();
+        apply("add_job_note",Map.of("id",id,"kind","discovery","text","Keep me"));
+        selection.set(1L,List.of(id,other),selection.version(1));
+        long pending=propose("delete_job",Map.of("id",id));
+        var empty=mapper.createObjectNode();
+        long old=selection.revision();
+        panel.ownerAction(1,id,old,"archive_job",empty);
+        assertEquals("rejected",panel.request(pending).get("state"));
+        assertEquals(List.of(other),selection.ids(1));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            ()->selection.set(1L,List.of(id),selection.version(1)));
+        assertThrows(IllegalArgumentException.class,()->panel.propose("delete_job",mapper.valueToTree(Map.of("id",id)),"test"));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            ()->panel.ownerAction(1,id,old,"restore_job",empty));
+        panel.ownerAction(1,id,selection.revision(),"restore_job",empty);
+        assertEquals("Keep me",call("list_jobs",Map.of()).at("/1/notes/0/text").asText());
+        assertThrows(IllegalArgumentException.class,()->panel.ownerAction(1,id,selection.revision(),"purge_job",empty));
+        panel.ownerAction(1,id,selection.revision(),"purge_job",empty.put("confirmTitle","Fixture"));
+        for(String table:List.of("panel_history","panel_requests","panel_events"))
+            assertEquals(0,db.queryForObject("select count(*) from "+table+" where job_id=?",Integer.class,id));
+        assertEquals(other,call("list_jobs",Map.of()).at("/0/id").asLong());
+        assertEquals(1,call("list_jobs",Map.of()).size());
+    }
+
+    @Autowired Governance governance;
+    @Test void approvalLinksAndPauseSuspends() throws Exception {
+        String key="codex-aaaaaaaaaaaaaaaa";
+        panel.permissions(1,panel.permissionRevision(1),List.of("create_job","update_job_status"));
+        var args=Map.of("projectId",1,"session",key,"title","Fixture","plan","Test","status","inprogress");
+        long req=propose("create_job",args);
+        assertNull(governance.check(key,"command").get("jobId"));
+        assertEquals(200,browser("requests/"+req+"/approve"));
+        long job=(long)panel.request(req).get("jobId");
+        assertEquals(job,governance.check(key,"command").get("jobId"));
+        assertNull(governance.check("codex-bbbbbbbbbbbbbbbb","command").get("jobId"));
+        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
+        assertEquals(false,governance.check(key,"edit").get("allowed"));
+        assertEquals(job,governance.check(key,"command").get("jobId"));
+        long resume=propose("update_job_status",Map.of("id",job,"status","inprogress"));
+        assertEquals(false,governance.check(key,"command").get("allowed"));
+        assertEquals(200,browser("requests/"+resume+"/approve"));
+        assertEquals(true,governance.check(key,"command").get("allowed"));
+        assertEquals(job,governance.check(key,"command").get("jobId"));
+        long stale=propose("update_job_status",Map.of("projectId",1,"session",key,"id",job,"status","inprogress"));
+        governance.save(mapper.createObjectNode().put("projectId",1).put("version",1).put("session",key).putNull("job"));
+        assertEquals(409,browser("requests/"+stale+"/approve"));
+        assertEquals(false,governance.check(key,"command").get("allowed"));
+    }
+
+    @Test void rejectAndScopeChangeDoNotGrant() throws Exception {
+        String key="claude-cccccccccccccccc";
+        long job=create();
+        var args=Map.of("id",job,"projectId",1,"session",key,"status","inprogress");
+        long req=propose("update_job_status",args);
+        assertEquals(200,browser("requests/"+req+"/reject"));
+        assertNull(governance.check(key,"edit").get("jobId"));
+        long stale=propose("update_job_status",args);
+        apply("edit_job",Map.of("id",job,"plan","New work"));
+        assertEquals(409,browser("requests/"+stale+"/approve"));
+        apply("update_job_status",args);
+        assertEquals(job,governance.check(key,"edit").get("jobId"));
+        apply("edit_job",Map.of("id",job,"plan","Changed"));
+        assertEquals(false,governance.check(key,"edit").get("allowed"));
+    }
+
+    @Test void scopedGovernanceAndRevocation() throws Exception {
+        var key="codex-0123456789abcdef";
+        var base=mapper.createObjectNode().put("projectId",1).put("version",0);
+        var global=base.deepCopy().put("scope","global");
+        global.putObject("rules").put("strict",true).put("instructions","Global");
+        assertEquals(403,mvc.perform(post("/api/governance").header("Origin","https://outside.invalid")
+            .header("X-Panel-Action","panel").contentType("application/json").content(global.toString())).andReturn().getResponse().getStatus());
+        governance.save(global);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->governance.save(global));
+        assertEquals(false,governance.check(key,"command").get("allowed"));
+        assertEquals(true,governance.check(key,"read").get("allowed"));
+        var local=base.deepCopy().put("scope","local");
+        local.putObject("rules").put("delegate",false).put("instructions","Project");
+        governance.save(local);
+        assertEquals("Global\nProject",call("get_governance",Map.of("projectId",1)).get("instructions").asText());
+        assertEquals(true,governance.check(key,"delegate").get("allowed"));
+        long job=create();
+        var binding=base.deepCopy().put("session",key).put("job",job);
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->governance.save(binding));
+        apply("update_job_status",Map.of("id",job,"status","inprogress"));
+        governance.save(binding);
+        assertTrue(call("check_execution",Map.of("session",key,"action","command","projectId",1)).path("allowed").asBoolean());
+        assertEquals(false,governance.check("claude-0123456789abcdef","command").get("allowed"));
+        panel.switchTo(1L,null,"Elsewhere");
+        assertEquals(false,governance.check(key,"edit").get("allowed"));
+        assertEquals("Global",governance.policy(null).path("instructions").asText());
+        panel.switchTo(selection.active(),1L,null);
+        apply("update_job_status",Map.of("id",job,"status","paused"));
+        assertEquals(false,governance.check(key,"edit").get("allowed"));
+        undo();
+        assertEquals(true,governance.check(key,"edit").get("allowed"));
+        panel.ownerAction(1,job,selection.revision(),"archive_job",mapper.createObjectNode());
+        assertEquals(false,governance.check(key,"command").get("allowed"));
+    }
+    @Test void completionEvidence() throws Exception {
+        long job=create();
+        var data=mapper.createObjectNode().put("id",job).put("status","done");
+        assertThrows(IllegalArgumentException.class,()->panel.propose("update_job_status",data,"test"));
+        data.put("verify","Checks passed");
+        assertThrows(IllegalArgumentException.class,()->panel.propose("update_job_status",data,"test"));
+        apply("update_job_status",data.put("discoveries","One detail"));
+        assertTrue(call("list_jobs",Map.of()).toString().contains("One detail"));
+    }
+
+    @Test void independentPermissionRevision() throws Exception {
+        long original=(Long)panel.board(null).get("permissionRevision");
+        create();
+        panel.permissions(1,original,List.of("add_idea"));
+        assertEquals(original+1,panel.permissionRevision(1));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->panel.permissions(1,original,List.of()));
+        panel.switchTo(1L,null,"Separated");
+        assertEquals(0L,panel.permissionRevision(selection.active()));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->panel.permissions(1,original+1,List.of()));
+    }
+
+    @Test void projectPermissionsRespectRevocationAndPendingRequests() throws Exception {
+        long job=create();
+        long pending=propose("add_idea",Map.of("text","Before"));
+        var revision=panel.permissionRevision(1);
+        panel.permissions(1,revision,List.of("add_job_note","add_idea"));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+            ()->panel.permissions(1,revision,List.of("delete_job")));
+        assertEquals("pending",panel.request(pending).get("state"));
+        assertEquals("approved",call("add_job_note",Map.of("id",job,"kind","discovery","text","Checked")).path("status").asText());
+        propose("add_job_note",Map.of("id",job,"kind","blocker","text","Wait"));
+        propose("delete_job",Map.of("id",job));
+        panel.switchTo(1L,null,"Other");
+        propose("add_idea",Map.of("text","Outside","projectId",1));
+        propose("add_idea",Map.of("text","Other"));
+        panel.switchTo(selection.active(),1L,null);
+        assertEquals("approved",call("add_idea",Map.of("text","Direct")).path("status").asText());
+        panel.permissions(1,panel.permissionRevision(1),List.of());
+        propose("add_idea",Map.of("text","After"));
     }
 
     @Test void approvalIsBoundAndSingleUse() throws Exception {
@@ -267,6 +469,75 @@ class PanelTest {
         assertEquals(false,panel.history(null,1L).getFirst().get("canUndo"));
     }
 
+    private Map<String,Object> doneRequest(long job) {
+        return Map.of("id",job,"status","done","verify","Synthetic check","discoveries","None");
+    }
+
+    @Test void doneRequiresCoverageForEachBlocker() throws Exception {
+        long job=create();
+        var done=mapper.valueToTree(doneRequest(job));
+        apply("add_blocker",Map.of("id",job,"text","First"));
+        String first=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
+        assertThrows(IllegalArgumentException.class,()->panel.ownerAction(1,job,selection.revision(),"update_job_status",done));
+        apply("add_workaround",Map.of("id",job,"blockerId",first,"outcome","partial","text","Fallback"));
+        apply("add_blocker",Map.of("id",job,"text","Second"));
+        String second=call("list_jobs",Map.of()).at("/0/notes/2/id").asText();
+        apply("add_workaround",Map.of("id",job,"blockerId",second,"outcome","failed","text","Not enough"));
+        panel.permissions(1,panel.permissionRevision(1),List.of("update_job_status"));
+        var failure=assertThrows(IllegalArgumentException.class,()->panel.propose("update_job_status",done,"test"));
+        assertTrue(failure.getMessage().contains(second));
+        assertEquals("planned",call("list_jobs",Map.of()).at("/0/status").asText());
+        apply("add_workaround",Map.of("id",job,"blockerId",second,"outcome","successful","text","Other solution"));
+        assertEquals("approved",call("update_job_status",done).path("status").asText());
+        var result=call("list_jobs",Map.of()).get(0);
+        assertEquals("done",result.get("status").asText());
+        assertFalse(result.at("/notes/0").has("resolvedAt"));
+        assertFalse(result.at("/notes/2").has("resolvedAt"));
+        assertEquals("failed",result.at("/notes/3/outcome").asText());
+    }
+
+    @Test void doneRechecksPendingApproval() throws Exception {
+        long job=create();
+        long pending=propose("update_job_status",doneRequest(job));
+        apply("add_blocker",Map.of("id",job,"text","New evidence"));
+        assertEquals(409,browser("requests/"+pending+"/approve"));
+        assertEquals("pending",panel.request(pending).get("state"));
+        var notes=call("list_jobs",Map.of()).at("/0/notes");
+        assertEquals(1,notes.size());
+        apply("resolve_blocker",Map.of("id",job,"blockerId",notes.at("/0/id").asText(),"resolution","Fixed"));
+        assertEquals(200,browser("requests/"+pending+"/approve"));
+        assertEquals("done",call("list_jobs",Map.of()).at("/0/status").asText());
+    }
+
+    @Test void startupRepairsOnlyInvalidCompletions() throws Exception {
+        long job=create();
+        apply("add_blocker",Map.of("id",job,"text","First"));
+        db.update("update jobs set status='done' where id=?",job);
+        panel.repairBlockedJobs();
+        assertEquals("blocked",call("list_jobs",Map.of()).at("/0/status").asText());
+        long event=latest();
+        panel.repairBlockedJobs();
+        assertEquals(event,latest());
+        assertEquals(false,panel.history(null,1L).getFirst().get("canUndo"));
+    }
+
+    @Test void doneReopensIfLastWorkaroundFails() throws Exception {
+        long job=create();
+        apply("add_blocker",Map.of("id",job,"text","Missing"));
+        String ref=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
+        apply("add_workaround",Map.of("id",job,"text","Fallback","blockerId",ref,"outcome","partial"));
+        String attempt=call("list_jobs",Map.of()).at("/0/notes/1/id").asText();
+        apply("update_job_status",doneRequest(job));
+        apply("update_workaround",Map.of("id",job,"workaroundId",attempt,"outcome","failed"));
+        var reopened=call("list_jobs",Map.of()).get(0);
+        assertEquals("blocked",reopened.path("status").asText());
+        assertEquals("partial",reopened.at("/notes/1/previousOutcomes/0").asText());
+        undo();
+        assertEquals("done",call("list_jobs",Map.of()).at("/0/status").asText());
+        apply("add_blocker",Map.of("id",job,"text","Another issue"));
+        assertEquals("blocked",call("list_jobs",Map.of()).at("/0/status").asText());
+    }
+
     @Test void blockedRequiresAnOpenBlocker() throws Exception {
         long id=apply("create_job",Map.of("title","Test","plan","Test","status","blocked"));
         assertEquals("inprogress",call("list_jobs",Map.of()).at("/0/status").asText());
@@ -321,17 +592,34 @@ class PanelTest {
 
     @Test void notesAndUndoPreserveJob() throws Exception {
         long job=create();
-        for(String kind:List.of("blocker","discovery","missing","unfinished"))
+        assertThrows(IllegalArgumentException.class,()->panel.propose("add_job_note",
+            mapper.valueToTree(Map.of("id",job,"kind","unfinished","text","legacy")),"test"));
+        assertThrows(IllegalArgumentException.class,()->panel.propose("add_job_note",
+            mapper.valueToTree(Map.of("id",job,"kind","missing","text","legacy")),"test"));
+        for(String kind:List.of("blocker","discovery"))
             apply("add_job_note",Map.of("id",job,"kind",kind,"text","fixture"));
         var notes=call("list_jobs",Map.of()).at("/0/notes");
-        assertEquals(4,notes.size());
+        assertEquals(2,notes.size());
         apply("add_job_note",Map.of("id",job,"kind","workaround","text","test","outcome","partial","blockerId",notes.get(0).get("id").asText()));
-        assertEquals(5,call("list_jobs",Map.of()).at("/0/notes").size());
+        assertEquals(3,call("list_jobs",Map.of()).at("/0/notes").size());
         undo();
         assertEquals(notes,call("list_jobs",Map.of()).at("/0/notes"));
     }
 
     @Autowired IdeaMigration migration;
+    @Test void legacyGapCanBeResolvedWithoutDuplicateBlockers() throws Exception {
+        long job=create();
+        db.update("update jobs set notes=? where id=?",mapper.writeValueAsString(List.of(
+            Map.of("kind","missing","id","85","text","legacy"),
+            Map.of("kind","missing","id","93","text","evidence","createdAt","2026-12-17T00:59:08.384197300Z"),
+            Map.of("kind","blocker","id","95","text","notification"))),job);
+        var notes=call("list_jobs",Map.of()).at("/0/notes");
+        assertEquals("blocker",notes.at("/0/kind").asText());
+        assertEquals("discovery",notes.at("/1/kind").asText());
+        assertEquals("95",notes.at("/1/blockerId").asText());
+        apply("resolve_blocker",Map.of("id",job,"blockerId","85","resolution","verified"));
+        assertTrue(call("list_jobs",Map.of()).at("/0/notes/0").has("resolvedAt"));
+    }
     @Test void projectSeparationAndStaleWrites() throws Exception {
         long first=create();
         selection.set(1L,List.of(first),selection.version(1));
@@ -400,6 +688,22 @@ class PanelTest {
         migration.run(null);
         migration.run(null);
         assertEquals(1,panel.ideas(1L).size());
-        assertEquals("unfinished",call("list_jobs",Map.of()).at("/0/notes/0/kind").asText());
+        assertEquals("blocker",call("list_jobs",Map.of()).at("/0/notes/0/kind").asText());
+    }
+
+    @Test void reloadEvidenceResolvesOnlyTheMatchingBlocker() throws Exception {
+        long job=create();
+        db.update("update jobs set notes=? where id=?",mapper.writeValueAsString(List.of(
+            Map.of("id","87","kind","unfinished","text","preflight","createdAt","2026-12-17T00:52:53.449755800Z"),
+            Map.of("id","88","kind","discovery","text","After MCP reload checks available","createdAt","2026-12-17T00:53:58Z"),
+            Map.of("id","95","kind","blocker","text","notifications"))),job);
+        migration.run(null);
+        migration.run(null);
+        var notes=call("list_jobs",Map.of()).at("/0/notes");
+        assertEquals(3,notes.size());
+        assertEquals("blocker",notes.at("/0/kind").asText());
+        assertEquals("2026-12-17T00:53:58Z",notes.at("/0/resolvedAt").asText());
+        assertEquals("preflight",notes.at("/0/text").asText());
+        assertFalse(notes.get(2).has("resolvedAt"));
     }
 }

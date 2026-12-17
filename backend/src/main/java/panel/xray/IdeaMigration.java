@@ -32,6 +32,23 @@ public class IdeaMigration implements ApplicationRunner {
                 args=jsonb_build_object('text',args::jsonb->>'text')::text
             where operation='add_job_note' and state='pending' and args::jsonb->>'kind'='idea'
             """);
-        if(moved+changed>0)db.update("update panel_state set revision=revision+1 where id=1");
+        var legacy=db.queryForList("""
+            select id,notes from jobs where exists(
+                select 1 from jsonb_array_elements(notes::jsonb) n where n->>'kind'='unfinished')
+            """);
+        var mapper=new com.fasterxml.jackson.databind.ObjectMapper();
+        for(var row:legacy) {
+            try {
+                var notes=PanelService.normalizeNotes(mapper.readTree(row.get("notes").toString()));
+                db.update("update jobs set notes=? where id=?",notes.toString(),row.get("id"));
+            } catch(com.fasterxml.jackson.core.JsonProcessingException ex) {
+                throw new IllegalStateException("Invalid legacy notes",ex);
+            }
+        }
+        changed+=db.update("""
+            update panel_requests set args=jsonb_set(args::jsonb,'{kind}','"blocker"')::text
+            where operation='add_job_note' and state='pending' and args::jsonb->>'kind' in ('unfinished','missing')
+            """);
+        if(moved+changed+legacy.size()>0)db.update("update panel_state set revision=revision+1 where id=1");
     }
 }

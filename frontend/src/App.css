@@ -15,6 +15,22 @@ h1 { margin: 0; font-size: 2rem; letter-spacing: .5px; font-weight: 700; }
 h1 span { background: linear-gradient(90deg, var(--planned), var(--inprogress), var(--done), var(--planned)); background-size: 300% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: flow 8s linear infinite; }
 .toolbar { display: flex; align-items: center; gap: 10px; }
+.access-dialog{width:min(520px,94vw);max-height:90dvh;padding:24px;border-radius:20px;background:#0c111e;color:#eef3ff;border:1px solid #354666;box-shadow:0 18px 90px #000b;animation:rise .23s ease}
+.access-dialog::backdrop{background:#02040cc9;backdrop-filter:blur(5px)}
+.access-dialog h2{margin:0}
+.access-dialog p,.access-dialog small{color:#b9c6de;overflow-wrap:anywhere}
+.access-dialog .modes,.access-dialog .actions{display:flex;gap:8px;flex-wrap:wrap}
+.access-dialog .actions{justify-content:flex-end;margin-top:20px}
+.access-dialog button[aria-pressed=true],button.access.mode-1{border-color:#76afff;color:#b6d5ff;background:#152649}
+button.access.mode-2{color:#ffd488;border-color:#e5ae4e}
+.access-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(178px,1fr));gap:6px;margin-bottom:16px}
+.access-grid label{padding:9px;background:#ffffff08;border-radius:8px;font-size:14px;cursor:pointer}
+.access-grid input{accent-color:#79aaff;margin-right:8px;width:auto}
+.job-controls{margin-top:14px;padding-top:12px;border-top:1px solid #ffffff17}
+.job-controls button.ghost{font-size:12px;white-space:normal;padding:7px 9px}
+.job-controls button.purge{color:#ffa7af;border-color:#ad506065}
+.job-controls button.purge:hover{background:#54222e}
+.job-card.archived-card{cursor:default;overflow-wrap:anywhere;--c:#a9bad6}
 .selected-count { padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
   color: #9aa4b8; transition: all .3s; font-variant-numeric: tabular-nums; }
 .selected-count.on { color: #fff; border-color: var(--planned); box-shadow: 0 0 18px -2px var(--planned); }
@@ -27,12 +43,12 @@ button.ghost.active { border-color: var(--done); color: var(--done); box-shadow:
 .error { color: #ff6b6b; }
 
 /* columns */
-.columns { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 12px; align-items: start; }
+.columns { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); grid-auto-rows: 1fr; gap: 12px; align-items: stretch; }
 @media (max-width: 1230px) { .columns { grid-template-columns: repeat(3,minmax(0,1fr)); } }
 @media (max-width: 810px) { .columns { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media (max-width: 640px) { .columns { grid-template-columns: 1fr; } }
 .col { --c: var(--planned); padding: 14px; border-radius: 18px; background: rgba(255,255,255,.025); border: 1px solid rgba(255,255,255,.06);
-  animation: rise .7s ease both; }
+  animation: rise .7s ease backwards; }
 .col.paused { --c:#c4a4ff; animation-delay:.05s; }
 .col.paused h2 { text-transform:none; }
 .paused .job-card__status--paused { color:var(--c); background:var(--c); }
@@ -87,7 +103,7 @@ button.danger,.error{color:#ffb4bd;border:1px solid #963448;background:#351421}
 .filter b{margin-left:4px;color:var(--accent,#8bbffe)}
 .filter[aria-pressed=true],.filter:hover{border-color:var(--accent,#8bbffe);color:white;background:#15233a}
 .blocker{--accent:#f98b97}.workaround{--accent:#f5ba65}
-.idea{--accent:#c8a8ff}.discovery{--accent:#6ae5e0}.missing{--accent:#b7bbc4}
+.idea{--accent:#c8a8ff}.discovery{--accent:#6ae5e0}
 .filters small{margin-left:auto;color:#91dbc9;font-size:12px}
 .empty{color:#95a2be}
 .job-card+.job-card{margin-top:10px}
@@ -116,6 +132,8 @@ main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
 .finished{--accent:var(--done)}
 .col.idea-view{--c:#c8a8ff}
 .idea-view form{margin-bottom:14px}
+.idea-view > .actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
+.idea-view button[aria-pressed=true]{border-color:var(--c);color:var(--c)}
 .idea-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,315px),1fr));gap:14px;align-items:start}
 .idea-card .job-card__status{background:var(--c)}
 .idea-card .job-card__badge{color:var(--c)}
@@ -129,9 +147,8 @@ main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
 .job-card__status--blocked{background:#ff788e}
 .job-card__status--inprogress{background:var(--inprogress)}
 .job-card__details{padding-left:0}
-.status-choice,.problem-head{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;font-size:12px}
-.status-choice{margin-bottom:12px}
-.status-choice select,.problem-head select{font-size:12px;padding:5px 7px}
+.problem-head{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap;font-size:12px}
+.problem-head select{font-size:12px;padding:5px 7px}
 .problem .ghost{font-size:11px;padding:6px 9px;margin:8px 5px 0 0}
 .problem textarea{display:block;margin-top:9px;width:100%;box-sizing:border-box;background:#111c2b;border:1px solid #42516a;border-radius:6px;color:#edf5ff;padding:7px;font:inherit}
 .problem,.attempt{min-width:0;overflow-wrap:anywhere}
@@ -156,11 +173,10 @@ main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
 .problem .resolution p{margin:3px 0 0;white-space:pre-wrap}
 .blocker-tree .problem{border-left:3px solid #ff8597}
 .blocker-tree .problem:has(.resolution){border-left-color:#60e4a7}
-.blocker-state .was-open,.job-card .problem .outcome-trail,.status-help{color:#a5b6ce;font-size:11px}
-.status-help{margin:0 0 10px}
+.blocker-state .was-open,.job-card .problem .outcome-trail{color:#a5b6ce;font-size:11px}
 .job-card .problem .outcome-trail{display:block}
-.col.blocked.drop-unavailable{border-style:dashed}
-.col.blocked .drop-reason{font-size:12px;color:#ffabb6;margin:0 0 8px}
+.col.drop-unavailable{border-style:dashed}
+.col .drop-reason{overflow-wrap:anywhere;font-size:12px;color:#ffabb6;margin:0 0 8px}
 .filter.resolved{--accent:var(--done)}
 .job-card :is(.open,.failed){color:#ff8698}
 .job-card :is(.resolved,.successful){color:#60e4a7}
@@ -170,3 +186,13 @@ main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
 .match-summary{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;font-size:13px;color:#b2c2dc;margin:-3px 0 16px}
 .match-summary strong{color:#ecf5ff}
 .match-summary button{color:#9ccaff;background:none;border:0;text-decoration:underline;cursor:pointer;font:inherit}
+
+button.governance {color:#92dbff;border-color:#275577}
+.gov.access-dialog {width:min(580px,94vw);padding:20px;color-scheme:dark}
+.gov .gov-row {display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid #233247;padding:8px 0;font-size:14px;flex-wrap:wrap}
+.gov label:not(.gov-row) {display:grid;gap:6px;margin:12px 0}
+.gov :is(select,textarea,input:not([type=checkbox])) {min-width:0;max-width:100%;border-radius:8px;border:1px solid #394b66;background:#131f31;color:#e4edf9;padding:8px;font:inherit}
+.gov input[type=checkbox] {accent-color:#65d8bf;width:18px;height:18px}
+.gov .actions {margin-top:14px;justify-content:flex-end}
+.gov [role=alert]{color:#ffadad}
+.gov code {overflow-wrap:anywhere}

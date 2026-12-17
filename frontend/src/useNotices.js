@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { changes, quietGate, surf, approvalChime } from './notices'
+import { changes, quietGate, softTone, approvalChime } from './notices'
 
 let context, current
 const buffers=new Map()
@@ -19,7 +19,7 @@ function play(level=1, approval=false) {
   try {
     let buffer=buffers.get(approval)
     if(!buffer) {
-      const samples=(approval ? approvalChime : surf)(context.sampleRate)
+      const samples=(approval ? approvalChime : softTone)(context.sampleRate)
       buffer=context.createBuffer(1,samples.length,context.sampleRate)
       buffer.copyToChannel(samples,0)
       buffers.set(approval,buffer)
@@ -51,7 +51,7 @@ export function useNotices(board,offline,error) {
     clearTimeout(timer.current)
     setNotice(null)
   },[])
-  // One chime per batch. Hold it across autoplay restrictions or a recent wave.
+  // One chime per batch. Hold it across autoplay restrictions or a recent tone.
   const flush=useCallback(function flushApproval(){
     clearTimeout(soundTimer.current)
     if(!enabled.current || !queued.current.length || context?.state!=='running') return

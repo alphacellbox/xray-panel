@@ -11,11 +11,13 @@ import org.springframework.transaction.annotation.Transactional;
 
 public interface JobRepository extends JpaRepository<Job, Long> {
     List<Job> findByStatus(Job.Status status);
+    @Query("select j from Job j where j.projectId=?1 and j.archived=false order by j.id desc")
     List<Job> findByProjectIdOrderByIdDesc(long projectId);
+    List<Job> findByProjectIdAndArchivedTrueOrderByIdDesc(long projectId);
 
     List<Job> findByProjectIdAndSelectedTrueOrderByIdDesc(long projectId);
 
-    long countByProjectIdAndIdIn(long projectId,Collection<Long> ids);
+    long countByProjectIdAndArchivedFalseAndIdIn(long projectId,Collection<Long> ids);
 
     // Bulk updates on purpose: they do not touch updatedAt, a selection is not an edit of the job.
     @Transactional

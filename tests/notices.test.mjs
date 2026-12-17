@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import {changes,quietGate,surf} from '../frontend/src/notices.js'
+import {changes,quietGate,softTone} from '../frontend/src/notices.js'
 
 const job={id:13,title:'Sample',notes:[],status:'planned',selected:false}
 const board={projectId:1,jobs:[job],projects:[],ideas:[],pending:[]}
@@ -25,10 +25,11 @@ test('one wave per burst, no periodic sound even during a long burst',()=>{
   assert.equal(gate(120499),false)
   assert.ok(gate(120999))
 })
-test('surf fades to silence and stays below the peak ceiling',()=>{
-  let seed=1
+test('low notification tone fades to silence and stays below the peak ceiling',()=>{
   for(const rate of [44100,48000]){
-    const data=surf(rate,()=>((seed=seed*16807%2147483647)/2147483647))
+    const data=softTone(rate)
+    const cycles=data.filter((x,i)=>x>0 && data[i-1]<=0).length
+    assert.ok(Math.abs(cycles/.48-147)<3)
     assert.ok(data.length<=rate*.5)
     const rms=Math.sqrt(data.reduce((sum,n)=>sum+n*n,0)/data.length)
     assert.ok(rms>.001 && rms<.01)

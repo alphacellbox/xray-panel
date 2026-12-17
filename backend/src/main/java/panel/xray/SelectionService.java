@@ -61,7 +61,7 @@ public class SelectionService {
         if(input==null || input.stream().anyMatch(i->i==null || i<=0))
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,"Invalid selection");
         Set<Long> want=new HashSet<>(input);
-        if(!want.isEmpty() && jobs.countByProjectIdAndIdIn(project,want)!=want.size())
+        if(!want.isEmpty() && jobs.countByProjectIdAndArchivedFalseAndIdIn(project,want)!=want.size())
             throw new ResponseStatusException(HttpStatus.CONFLICT,"Jobs changed");
         int changed=want.isEmpty()?jobs.clearSelection(project):
             jobs.deselectExcept(project,want)+jobs.selectNew(project,want,Instant.now());

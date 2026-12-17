@@ -27,7 +27,7 @@ def intercept(route):
     route.abort()
 
 with sync_playwright() as pw:
-    w=pw.chromium.launch(headless=False,args=['--window-position=10,10'])
+    w=pw.chromium.launch(headless=False,args=['--mute-audio','--window-position=10,10'])
     page=w.new_page(viewport={'width':1460,'height':870})
     page.set_default_timeout(8000)
     page.route('**/*',intercept)

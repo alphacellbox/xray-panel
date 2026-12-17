@@ -77,7 +77,8 @@ export function createPanel(request, publish) {
       ok=true
     } catch (e) {
       error = path.endsWith('/action') ? (e.status===409 ? 'Board changed. Review the refreshed card and try again.' : 'Could not confirm the job change. Check the card before retrying.')
-        : e.status===409 ? 'Project changed. Check the active project and try again.'
+        : e.status===409 && path==='/ai-permissions' ? 'Permissions or active project changed. Reopen settings to review.'
+          : e.status===409 ? 'Project changed. Check the active project and try again.'
         : e.status===400 ? 'Check your input. Project names must be unique.'
         : 'Could not confirm this change. Check the board before trying again.'
     } finally {
@@ -101,6 +102,6 @@ export async function request(path, method = 'GET', body) {
   })
   if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status })
   if (r.status === 204) return null
-  if (method === 'POST') { await r.text(); return null }
+  if (method === 'POST' && !path.endsWith('/approve')) { await r.text(); return null }
   return r.json()
 }

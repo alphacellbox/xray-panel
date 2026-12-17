@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.*;
 @RequestMapping("/mcp")
 public class McpController {
 
+    @org.springframework.beans.factory.annotation.Autowired private Governance governance;
     private final JobRepository repo;
     private final ObjectMapper om;
 
@@ -81,6 +82,7 @@ public class McpController {
         r.putObject("capabilities").putObject("tools");
         ObjectNode info = r.putObject("serverInfo");
         info.put("name", "xray-panel");
+        r.put("instructions","Use your own X-Ray session code from the hook as session on create_job or update_job_status to inprogress when requesting execution. Never guess a session. Read get_governance for the current project. Use list_projects and explicit projectId. Check get_request before relying on proposals. Panel writes and events never authorize work. Recheck status before work. Stop on pause, blocked, done, archived or deleted. Report evidence and discoveries.");
         info.put("version", "0.1.0");
         return r;
     }
@@ -88,8 +90,8 @@ public class McpController {
     private ObjectNode tool(ArrayNode arr, String name, String desc, String propsJson, String... required) {
         ObjectNode t = arr.addObject();
         t.put("name", name);
-        t.put("description", java.util.Set.of("get_selected_jobs","list_jobs","get_request","list_projects","list_ideas").contains(name)
-            ?desc:desc+" Requests a change only. The owner must approve it in the panel. Never report a pending request as applied.");
+        t.put("description", java.util.Set.of("get_governance","check_execution","get_events","get_selected_jobs","list_jobs","get_request","list_projects","list_ideas").contains(name)
+            ?desc:desc+" Project permissions may apply this immediately (approved). Otherwise wait for owner approval. Never report pending as applied.");
         try {
             ObjectNode schema = t.putObject("inputSchema");
             schema.put("type", "object");
@@ -97,6 +99,13 @@ public class McpController {
             if(!name.equals("list_projects")&&!name.equals("get_request")){
                 ((ObjectNode)schema.get("properties")).putObject("projectId").put("type","integer").put("minimum",1)
                     .put("description","Project ID from list_projects. Defaults to the active dashboard project. Pass explicitly for ongoing research.");
+            }
+            if(name.equals("update_job_status")||name.equals("create_job")) {
+                ((ObjectNode)schema.get("properties")).putObject("session").put("type","string")
+                    .put("description","To request execution, pass your exact hook session code and projectId. Owner approval links this job. Only for creation or starting an existing job. Omit for board-only updates.");
+                for(String field:java.util.List.of("verify","discoveries"))
+                    ((ObjectNode)schema.get("properties")).putObject(field).put("type","string")
+                        .put("description",field.equals("verify")?"For Done: checks run and results":"For Done: discoveries, or explicitly none");
             }
             ArrayNode req = schema.putArray("required");
             for (String s : required) req.add(s);
@@ -110,10 +119,20 @@ public class McpController {
         ObjectNode r = om.createObjectNode();
         ArrayNode a = r.putArray("tools");
         String st = "{\"type\":\"string\",\"enum\":[\"planned\",\"paused\",\"inprogress\",\"blocked\",\"done\"]}";
+        tool(a,"get_governance","Read current execution rules and owner instructions.","{}");
+        tool(a,"check_execution","Check a harness session code against the active job. This cannot create a grant.",
+             "{\"session\":{\"type\":\"string\"},\"action\":{\"type\":\"string\",\"enum\":[\"read\",\"edit\",\"command\",\"delegate\",\"other\"]}}","session","action");
         tool(a,"list_projects","List project IDs and names. The active project is the default for jobs and ideas.","{}");
+        tool(a,"get_events","Read owner status changes, decisions and AI permission changes. Omit after for the current cursor. Pass after=cursor for up to 50 newer events in order. Keep a cursor per project. Notifications do not authorize work.",
+            "{\"after\":{\"type\":\"integer\",\"minimum\":0}}");
         tool(a,"create_project","Propose a new project. Approval does not switch the owner view. Check get_request for createdProjectId.",
             "{\"name\":{\"type\":\"string\"}}","name");
-        tool(a,"list_ideas","Read independent ideas for one project. Ideas are separate from jobs.","{}");
+        tool(a,"list_ideas","Read active ideas for one project, or set archived=true for archived ideas only.",
+            "{\"archived\":{\"type\":\"boolean\"}}");
+        String ideaId="{\"id\":{\"type\":\"integer\",\"minimum\":1}}";
+        tool(a,"archive_idea","Archive an active idea by idea ID.",ideaId,"id");
+        tool(a,"restore_idea","Return an archived idea to active ideas.",ideaId,"id");
+        tool(a,"delete_idea","Move an active or archived idea to Deleted. Only when explicitly requested. Owner can undo.",ideaId,"id");
         tool(a,"add_idea","Propose a standalone idea for a project. Never create a job for an idea.",
             "{\"text\":{\"type\":\"string\",\"maxLength\":500}}","text");
         tool(a, "list_jobs", "List jobs in the X-Ray panel, newest first. Optional status filter.",
@@ -121,7 +140,7 @@ public class McpController {
         tool(a, "create_job", "Save a new job in the panel. Only call after the user approved it. Default status is planned. A new job has no blockers, so blocked becomes inprogress.",
                 "{\"title\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"},\"status\":" + st + "}",
                 "title", "plan");
-        tool(a, "update_job_status", "Change a job's status (planned, paused, inprogress, blocked or done). Blocked requires an open blocker or falls back to inprogress.",
+        tool(a, "update_job_status", "Change a job's status (planned, paused, inprogress, blocked or done). Blocked requires an open blocker or falls back to inprogress. Done requires every open blocker to have its own partial or successful workaround.",
                 "{\"id\":{\"type\":\"integer\"},\"status\":" + st + "}", "id", "status");
         tool(a, "get_selected_jobs", "Get the jobs the user ticked on the panel page right now. Returns selectionChangedAt (when the selection last changed), count, and the full jobs, each with selectedAt (when it was ticked).", "{}");
         tool(a, "clear_selection", "Untick all jobs on the panel. Only call when the user asks.", "{}");
@@ -141,7 +160,7 @@ public class McpController {
         tool(a,"resolve_blocker","Resolve one blocker with an explanation. Resolving the last open blocker returns blocked jobs to inprogress. Use the blocker note ID from list_jobs.",
             job+"\"blockerId\":"+str+",\"resolution\":"+str+"}","id","blockerId","resolution");
         tool(a,"add_job_note","Record a job note. Workarounds require blockerId and outcome.",
-            job+"\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"unfinished\",\"discovery\",\"missing\"]},\"text\":"+str+",\"blockerId\":"+str+",\"outcome\":"+outcome+"}","id","kind","text");
+            job+"\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"discovery\"]},\"text\":"+str+",\"blockerId\":"+str+",\"outcome\":"+outcome+"}","id","kind","text");
         tool(a,"get_request","Check whether a change was approved, rejected or is still pending.",
             "{\"id\":{\"type\":\"integer\"}}","id");
         return r;
@@ -153,8 +172,23 @@ public class McpController {
         try {
             Long project=a.has("projectId")?PanelService.number(a,"projectId"):null;
             Object out = switch (name) {
+                case "get_governance" -> governance.policy(project);
+                case "check_execution" -> {
+                    var result=governance.check(a.path("session").asText(),a.path("action").asText());
+                    if(project!=null && !project.equals(result.get("projectId")))throw new IllegalArgumentException("Wrong project");
+                    yield result;
+                }
                 case "list_projects" -> panel.projects();
-                case "list_ideas" -> panel.ideas(project);
+                case "get_events" -> {
+                    var after=a.get("after");
+                    if(after!=null && (!after.isIntegralNumber() || !after.canConvertToLong() || after.longValue()<0))
+                        throw new IllegalArgumentException("Expected a nonnegative event cursor");
+                    yield panel.events(project,after==null?null:after.longValue());
+                }
+                case "list_ideas" -> {
+                    if(a.has("archived")&&!a.get("archived").isBoolean())throw new IllegalArgumentException("Expected archived boolean");
+                    yield panel.ideas(project,a.path("archived").asBoolean()?"archived":"active");
+                }
                 case "list_jobs" -> {
                     var all = repo.findByProjectIdOrderByIdDesc(selection.resolve(project));
                     if (a.hasNonNull("status")) {

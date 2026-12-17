@@ -47,6 +47,23 @@ public class JobController {
     @ExceptionHandler(IllegalArgumentException.class)
     public ResponseEntity<Void> invalid(){return ResponseEntity.badRequest().build();}
 
+    @org.springframework.beans.factory.annotation.Autowired private Governance governance;
+    @PostMapping("/governance")
+    public void governance(@RequestBody com.fasterxml.jackson.databind.JsonNode input,
+                           @RequestHeader("Origin") String origin,@RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        governance.save(input);
+    }
+
+    public record PermissionInput(Long projectId,Long permissionRevision,List<String> actions){}
+    @PostMapping("/ai-permissions")
+    public void permissions(@RequestBody PermissionInput input,@RequestHeader("Origin") String origin,
+            @RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        if(input.projectId()==null || input.permissionRevision()==null)throw new IllegalArgumentException();
+        panel.permissions(input.projectId(),input.permissionRevision(),input.actions());
+    }
+
     @PostMapping("/project")
     public void changeProject(@RequestBody ProjectInput input,@RequestHeader("Origin") String origin,
             @RequestHeader("X-Panel-Action") String header){
@@ -58,6 +75,12 @@ public class JobController {
             @RequestHeader("X-Panel-Action") String header){
         browser(origin,header);
         panel.addIdea(input.projectId(),input.text());
+    }
+    @PostMapping("/ideas/{id}/action")
+    public void ideaAction(@PathVariable long id,@RequestBody com.fasterxml.jackson.databind.JsonNode input,
+            @RequestHeader("Origin") String origin,@RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        panel.ownerIdea(PanelService.number(input,"projectId"),id,PanelService.number(input,"revision"),input.path("action").asText(),input);
     }
     @PostMapping("/jobs/{id}/action")
     public void ownerAction(@PathVariable long id,@RequestBody com.fasterxml.jackson.databind.JsonNode input,
@@ -76,11 +99,11 @@ public class JobController {
     }
 
     @PostMapping("/requests/{id}/{action}")
-    public void decide(@PathVariable long id,@PathVariable String action,@RequestHeader("Origin") String origin,
+    public Map<String,Object> decide(@PathVariable long id,@PathVariable String action,@RequestHeader("Origin") String origin,
             @RequestHeader("X-Panel-Action") String header){
         browser(origin,header);
         if(!Set.of("approve","reject").contains(action))throw new ResponseStatusException(HttpStatus.BAD_REQUEST);
-        panel.decide(id,"approve".equals(action));
+        return panel.decide(id,"approve".equals(action));
     }
 
     @PostMapping("/history/{id}/undo")

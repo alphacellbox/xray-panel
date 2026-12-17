@@ -3,8 +3,8 @@ import { useState } from 'react';
 import './JobCard.css';
 
 const noteLabels = {
-  blocker: 'Blocker', workaround: 'Workaround', unfinished: 'Unfinished',
-  discovery: 'Discovery', missing: 'Missing',
+  blocker: 'Blocker', workaround: 'Workaround',
+  completion: 'Completion report', discovery: 'Discovery',
 };
 
 function dateText(value) {
@@ -13,7 +13,7 @@ function dateText(value) {
   return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
 }
 
-function Blocker({note,attempts,job,action,busy,expanded}) {
+function Blocker({note,attempts,job,action,busy}) {
   const [editing,setEditing]=useState(false)
   const [resolution,setResolution]=useState('')
   async function resolve(e) {
@@ -25,6 +25,8 @@ function Blocker({note,attempts,job,action,busy,expanded}) {
   }
   return <li className="problem" data-blocker={note.id}>
     <div className="blocker-title"><strong>B-{String(note.id).padStart(2,'0')}</strong> — {note.text}</div>
+    {job.notes.filter(n=>n.kind==='discovery' && n.blockerId===note.id).map(n=>
+      <p key={n.id}>Evidence #{n.id}: {n.text}</p>)}
     <div className="blocker-state">
       <strong className={note.resolvedAt?'was-open':'open'}>{note.resolvedAt?'Opened':'Open'}</strong> · Job #{job.id}
       {note.createdAt && <small> · {dateText(note.createdAt)}</small>}
@@ -35,21 +37,20 @@ function Blocker({note,attempts,job,action,busy,expanded}) {
         <strong>W-{String(w.id).padStart(2,'0')}</strong> — {w.text} · <span>{w.outcome ? w.outcome[0].toUpperCase()+w.outcome.slice(1) : 'Outcome not recorded'}</span>
       </div>
       {!!w.previousOutcomes?.length && <small className="outcome-trail">Previously {w.previousOutcomes.join(' → ')}</small>}
-      {expanded && <div className="problem-head">
+      <div className="problem-head">
         <small>{dateText(w.createdAt)}</small>
         <select aria-label={'Outcome for W-'+w.id} className={w.outcome || ''} value={w.outcome || ''} disabled={busy}
           onChange={e=>action(job.id,'update_workaround',{workaroundId:w.id,outcome:e.target.value})}>
           {!w.outcome && <option value="" disabled>Outcome not recorded</option>}
           <option value="failed">Failed</option><option value="partial">Partial</option><option value="successful">Successful</option>
         </select>
-      </div>}
+      </div>
     </div>)}
     {note.resolvedAt ? <div className="resolution">
         <span className="attempt-dot" aria-hidden="true"/>
         <strong>Resolved</strong> · {dateText(note.resolvedAt)}
         <p>{note.resolution}</p>
       </div>
-      : !expanded ? null
       : editing ? <form onSubmit={resolve}>
         <textarea aria-label="Resolution" placeholder="How was this resolved?" required value={resolution} onChange={e=>setResolution(e.target.value)}/>
         <button className="ghost" disabled={busy||!resolution.trim()}>Resolve</button>
@@ -58,19 +59,36 @@ function Blocker({note,attempts,job,action,busy,expanded}) {
   </li>
 }
 
-export default function JobCard({ job, statuses, action, busy, onDragStart, onDragEnd, checked, onToggle, now, selectedAt }) {
+export function JobControls({job,action,busy}) {
+  function remove(){
+    if(window.confirm(`Delete #${job.id} “${job.title}” permanently?\nIts notes, requests and job history will be deleted. This cannot be undone.`))
+      action(job.id,'purge_job',{confirmTitle:job.title})
+  }
+  function archive(){
+    if(window.confirm(`Archive “${job.title}”? You can restore it later. Pending changes for this job will be declined.`))
+      action(job.id,'archive_job',{})
+  }
+  return <div className="actions job-controls">
+    {job.archived
+      ? <button className="ghost" disabled={busy} onClick={()=>action(job.id,'restore_job',{})}>Restore to {statusLabel(job.status)}</button>
+      : <button className="ghost" disabled={busy} onClick={archive}>Archive</button>}
+    <button className="ghost purge" disabled={busy} onClick={remove}>Delete permanently</button>
+  </div>
+}
+
+export default function JobCard({ job, action, busy, onDragStart, onDragEnd, checked, onToggle, now, selectedAt, canArchive }) {
   const [expanded, setExpanded] = useState(false);
   const notes = Array.isArray(job.notes) ? job.notes : [];
   const blockers=notes.filter(n=>n.kind==='blocker')
   const resolved=blockers.filter(n=>n.resolvedAt).length
   const attempts=notes.filter(n=>n.kind==='workaround')
-  const other=notes.filter(n=>n.kind!=='blocker' && (n.kind!=='workaround'||!blockers.some(b=>b.id===n.blockerId)))
+  const other=notes.filter(n=>n.kind!=='blocker' && !(['workaround','discovery'].includes(n.kind) && blockers.some(b=>b.id===n.blockerId)))
   const select = () => onToggle(job.id);
   const updated = job.updatedAt;
   const selectedTime = selectedAt && now ? Math.max(0, Math.floor((new Date(now) - new Date(selectedAt)) / 60000)) : null;
 
   return (
-    <article draggable={!busy} onDragStart={onDragStart} onDragEnd={onDragEnd} className={`job-card${checked ? ' is-selected' : ''}`} aria-label={job.title} onClick={select}>
+    <article data-job={job.id} draggable={!busy} onDragStart={onDragStart} onDragEnd={onDragEnd} className={`job-card${checked ? ' is-selected' : ''}`} aria-label={job.title} onClick={select}>
       <div className="job-card__top">
         <span className={`job-card__status job-card__status--${String(job.status || 'open').toLowerCase().replace(/[^a-z0-9_-]/g, '')}`} aria-label={`Status: ${statusLabel(job.status) || 'Open'}`} />
         <span className="job-card__index">{'#'+job.id}</span>
@@ -89,25 +107,20 @@ export default function JobCard({ job, statuses, action, busy, onDragStart, onDr
         {updated && <span className="job-card__date">Updated {dateText(updated)}</span>}
         {selectedTime !== null && <span className="job-card__date">Selected {selectedTime}m ago</span>}
       </div>
-      {!!blockers.length && <ul className="job-card__notes blocker-tree" onClick={e=>e.stopPropagation()}>
-        {blockers.map(note=><Blocker key={note.id} note={note} job={job} expanded={expanded}
-          attempts={attempts.filter(w=>w.blockerId===note.id)} action={action} busy={busy}/>)}
-      </ul>}
       <button className="job-card__expand" type="button" aria-expanded={expanded} onClick={(e) => { e.stopPropagation(); setExpanded((open) => !open); }}>
         {expanded ? 'Hide details' : `Details${notes.length ? ` · ${notes.length}` : ''}`}<span aria-hidden="true">{expanded ? '−' : '+'}</span>
       </button>
       {expanded && <section className="job-card__details" onClick={e=>e.stopPropagation()} aria-label="Plan details">
-        <label className="status-choice">Status
-          <select value={job.status} disabled={busy} onChange={e=>action(job.id,'update_job_status',{status:e.target.value})}>
-            {statuses.map(status=><option key={status} value={status} disabled={status==='blocked' && blockers.length===resolved}>{statusLabel(status)}</option>)}
-          </select>
-        </label>
-        {blockers.length===resolved && <p className="status-help">Blocked requires an open blocker.</p>}
         {job.plan && <p className="job-card__detail-text">{job.plan}</p>}
+        {!!blockers.length && <ul className="job-card__notes blocker-tree">
+          {blockers.map(note=><Blocker key={note.id} note={note} job={job}
+            attempts={attempts.filter(w=>w.blockerId===note.id)} action={action} busy={busy}/>)}
+        </ul>}
         {other.length ? <ul className="job-card__notes">{other.map((note) => <li key={note.id}>
           <div className="job-card__note-head"><span className={`job-card__note-kind job-card__note-kind--${note.kind}`}>#{note.id} · {noteLabels[note.kind] || note.kind}</span>{note.createdAt && <time>{dateText(note.createdAt)}</time>}</div>
           <p>{note.text}</p>{note.blockerId && <small>Blocker · {note.blockerId}</small>}
         </li>)}</ul> : !notes.length && <p className="job-card__empty">No notes yet.</p>}
+        {canArchive && <JobControls job={job} busy={busy} action={action}/>}
       </section>}
     </article>
   );

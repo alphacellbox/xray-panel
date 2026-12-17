@@ -1,0 +1,8 @@
+{
+  "name": "local-xray-governance",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "exports": "./opencode.mjs",
+  "main": "./opencode.mjs"
+}
