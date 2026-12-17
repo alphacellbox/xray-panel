@@ -100,6 +100,41 @@ class PanelTest {
         assertEquals(0,process.exitValue(),result);
     }
 
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PANEL_CLAUDE_TEST",matches="1")
+    void nativeClaudeEnforcesLifecycle(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
+        var uuid=UUID.randomUUID().toString();
+        var digest=java.security.MessageDigest.getInstance("SHA-256").digest(uuid.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        String key="claude-"+HexFormat.of().formatHex(digest,0,8);
+        long request=propose("create_job",Map.of("projectId",1,"session",key,"title","Fixture","plan","Native check","status","inprogress"));
+        assertEquals(200,browser("requests/"+request+"/approve"));
+        long job=(long)panel.request(request).get("jobId");
+        assertEquals(job,governance.check(key,"edit").get("jobId"));
+        claudeWrite(port,uuid,"allow");
+        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
+        assertEquals(job,governance.check(key,"edit").get("jobId"));
+        claudeWrite(port,uuid,"deny");
+        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","inprogress"));
+        assertEquals(job,governance.check(key,"edit").get("jobId"));
+        claudeWrite(port,uuid,"allow");
+        claudeWrite(port,uuid,"offline");
+        apply("edit_job",Map.of("id",job,"plan","Changed scope"));
+        assertNull(governance.check(key,"edit").get("jobId"));
+        claudeWrite(port,uuid,"deny");
+    }
+
+    private void claudeWrite(int port,String uuid,String expected) throws Exception {
+        var process=new ProcessBuilder("node","../tests/claude-native.mjs",String.valueOf(port),uuid,expected)
+            .redirectErrorStream(true).start();
+        if(!process.waitFor(55,TimeUnit.SECONDS)){
+            process.destroyForcibly();
+            fail("Claude fixture timed out");
+        }
+        String result=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        System.out.println(result);
+        assertEquals(0,process.exitValue(),result);
+    }
+
     @Test void ideaLifecycleIsScopedAndRecoverable() throws Exception {
         panel.addIdea(1L,"Original");
         long id=call("list_ideas",Map.of()).at("/0/id").asLong();

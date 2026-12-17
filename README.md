@@ -125,3 +125,9 @@ To roll back, remove only these handlers and this plugin directory entry, or res
 The hooks send only the hashed session code and action category to check_execution. Codex also sends a numeric cursor and project to get_events. Clients store cursors and the policy fingerprint under ~/.xray-panel/sessions. The session code is a routing identifier, not an authentication credential. No new external model calls are needed to poll. The owner UI is for trusted local use.
 
 Run node --test tests/*.test.mjs and the PostgreSQL browser suite described above. The browser test uses a disposable schema and a Node hook against the random-port test server. It tests session linking, event delivery, no replay and revocation.
+
+### Verify the local Code tab in Claude Desktop
+
+Local Code uses Claude Code user settings. Register the panel once with `claude mcp add --scope user --transport http xray_panel http://127.0.0.1:8090/mcp`. Check with `claude mcp get xray_panel`. Open a fresh local Code session. To undo the registration, use `claude mcp remove --scope user xray_panel`. Chat, Cowork and remote sessions are outside this test.
+
+For the optional Windows integration test, set XRAY_CLAUDE_EXE to the absolute path of the Claude Code engine shipped with Desktop (not the GUI executable). Set PANEL_CLAUDE_TEST=1 and PANEL_TEST_POSTGRES=1 with the disposable test database above. Run `mvn "-Dtest=PanelTest#nativeClaudeEnforcesLifecycle" test` from backend. It runs the real Write tool with temporary user settings and a local synthetic model response. The same session ID is used for approval, pause, resume, outage and revocation. The test does not open a Desktop chat.
