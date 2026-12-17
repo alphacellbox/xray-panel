@@ -8,7 +8,8 @@ import java.time.Instant;
 public class Job {
     public enum Status {
         // Keep the stored name for existing rows and PostgreSQL constraints.
-        planned, paused, running, blocked, done;
+        // Backlog is a parking location, outside the workflow columns.
+        backlog, planned, paused, running, blocked, done;
 
         @com.fasterxml.jackson.annotation.JsonValue
         public String apiName() { return this == running ? "inprogress" : name(); }

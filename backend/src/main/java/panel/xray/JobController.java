@@ -70,6 +70,13 @@ public class JobController {
         browser(origin,header);
         panel.switchTo(input.projectId(),input.targetProjectId(),input.name());
     }
+    @PostMapping("/backlog")
+    public void addBacklog(@RequestBody com.fasterxml.jackson.databind.JsonNode input,
+            @RequestHeader("Origin") String origin,@RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        panel.addBacklog(PanelService.number(input,"projectId"),input);
+    }
+
     @PostMapping("/ideas")
     public void addIdea(@RequestBody ProjectInput input,@RequestHeader("Origin") String origin,
             @RequestHeader("X-Panel-Action") String header){

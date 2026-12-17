@@ -16,7 +16,7 @@ function Snapshot({ data }) {
     {data.ideaId && <small>Idea #{data.ideaId} · {data.state}</small>}
     {data.id && <small>#{data.id} {data.currentTitle}</small>}
     {data.title && <strong>{data.title}</strong>}
-    {data.status && <div>Status · {statusLabel(data.status)}</div>}
+    {data.status==='backlog' ? <div>Move to Backlog</div> : data.status && <div>Status · {statusLabel(data.status)}</div>}
     {data.verify && <p>Verification · {data.verify}</p>}
     {data.discoveries && <p>Discoveries · {data.discoveries}</p>}
     {data.plan && <p>{data.plan}</p>}
@@ -56,12 +56,12 @@ export default function Activity({ board, refresh, saving, announce, onApproved 
     return () => clearTimeout(timer)
   }, [open, board.revision, board.projectId])
 
-  async function act(path, description, source, operation) {
+  async function act(path, description, source, operation, destination) {
     if (busy || !window.confirm(description)) return
     setError(''); setBusy(true); setMessage('')
     try {
       const result=await request(path, 'POST')
-      if(source && result) onApproved(result,source,operation)
+      if(source && result) onApproved(result,source,operation,destination)
       if(path.includes('/undo')) announce([{title:'Change undone',detail:'Previous state restored',tone:'info'}])
       if(path.endsWith('reject')) announce([{title:'Request declined',detail:'No changes applied',tone:'quiet'}])
       setMessage(path.endsWith('reject') ? 'Request declined.' : 'Change saved to history.')
@@ -94,7 +94,7 @@ export default function Activity({ board, refresh, saving, announce, onApproved 
       </p>}
       <div className="actions">
         {p.operation==='move_job' ? <span>Moving jobs is no longer available.</span> : <button className={'ghost '+(p.operation.startsWith('delete_')?'danger':'accept')} disabled={busy||saving||uncovered.length>0}
-          onClick={e=>act('/requests/'+p.id+'/approve','Approve request #'+p.id+' — '+names[p.operation]+'?',e.currentTarget.closest('details').getBoundingClientRect(),p.operation)}>Approve</button>}
+          onClick={e=>act('/requests/'+p.id+'/approve','Approve request #'+p.id+' — '+names[p.operation]+'?',e.currentTarget.closest('details').getBoundingClientRect(),p.operation,p.args.status)}>Approve</button>}
         <button className="ghost" disabled={busy||saving} onClick={()=>act('/requests/'+p.id+'/reject','Decline request #'+p.id+'?')}>Decline</button>
       </div>
     </details>})}

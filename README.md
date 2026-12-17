@@ -51,6 +51,12 @@ Other updates use a locally generated 480 ms low D (147 Hz) with a soft fade. Ch
 
 The panel compares active project snapshots about every three seconds. Changes that cancel each other between refreshes may not appear. These banners are transient and do not replace History.
 
+## Backlog
+
+Open **Backlog** beside Archived to add a job with a title and plan. This flat project view has no workflow columns. Open **Move to Planned** to put a card on the board, or **Move to Backlog** on a Planned card to park it again. Both moves retain the ID, selection, plan, notes and blocker history. Ideas remain independent.
+
+For MCP, use `status: "backlog"` in create_job, list_jobs or update_job_status. This value marks the storage location outside the five workflow stages. Omit the session when parking a job. Parking revokes its execution link. Return it with update_job_status and `status: "planned"`. Execution still needs a separate authorized link.
+
 ## Blockers and job status
 
 **Done rule.** Resolve each open blocker or link at least one current Partial or Successful workaround to that specific blocker. Failed attempts and previous outcomes do not count. Done keeps open blockers visible. A pending approval is checked again at approval time. A new uncovered blocker or a downgrade of the last qualifying workaround returns the job to Blocked. Resolving the last blocker returns a blocked job to Inprogress for a fresh completion decision.

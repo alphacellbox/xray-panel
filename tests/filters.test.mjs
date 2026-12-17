@@ -29,3 +29,10 @@ test('remove one filter, switch to ideas and back',()=>{
   assert.deepEqual(toggleFilter(active,'idea'),['idea'])
   assert.deepEqual(toggleFilter(['idea'],'resolved'),['resolved'])
 })
+
+test('Backlog is independent from the workflow, Ideas and Archived',()=>{
+  for(const key of ['blocker','finished','idea','archived']){
+    assert.deepEqual(toggleFilter([key],'backlog'),['backlog'])
+    assert.deepEqual(toggleFilter(['backlog'],key),[key])
+  }
+})

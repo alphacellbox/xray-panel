@@ -118,7 +118,7 @@ public class PanelService {
     private void saveJob(Job job) {
         job.setStatus(allowedStatus(job.getStatus(),job.getNotes()));
         jobs.saveAndFlush(job);
-        if(job.getStatus()==Job.Status.done || job.getStatus()==Job.Status.blocked)
+        if(job.getStatus()==Job.Status.backlog || job.getStatus()==Job.Status.done || job.getStatus()==Job.Status.blocked)
             governance.revoke(job.getId());
     }
 
@@ -234,6 +234,16 @@ public class PanelService {
         for(var n:parse(job.getNotes()))
             if(kind.equals(n.path("kind").asText())&&ref.equals(n.path("id").asText()))return (ObjectNode)n;
         throw new IllegalArgumentException("Choose a "+kind+" on this job");
+    }
+
+    @Transactional
+    public void addBacklog(long project,JsonNode input) {
+        selection.lock();
+        conflict(project!=selection.active());
+        ObjectNode args=json.createObjectNode().put("projectId",project).put("status","backlog")
+            .put("title",text(input,"title")).put("plan",text(input,"plan"));
+        var request=queue("create_job",args,"Panel");
+        applyDecision((Long)request.get("requestId"),true,"owner");
     }
 
     // Owner gestures use the same validated mutation, snapshots and undo path as approvals.

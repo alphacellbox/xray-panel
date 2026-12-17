@@ -3,7 +3,7 @@ export const filters = {'':'All jobs',blocker:'Blockers',workaround:'Workarounds
 export function toggleFilter(active,key) {
   if(!key) return []
   if(active.includes(key)) return active.filter(k=>k!==key)
-  const separate=k=>k==='idea'||k==='archived'
+  const separate=k=>k==='backlog'||k==='idea'||k==='archived'
   return separate(key) || active.some(separate) ? [key] : [...active,key]
 }
 

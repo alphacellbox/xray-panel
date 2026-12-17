@@ -375,6 +375,33 @@ class PanelTest {
         assertEquals(List.of(),selection.set(1L,List.of(),selection.version(1L)).get("ids"));
     }
 
+    @Test void backlogStopsLinkedExecution() throws Exception {
+        String key="codex-cccccccccccccccc";
+        long id=apply("create_job",Map.of("projectId",1,"session",key,"title","Active","plan","Example","status","inprogress"));
+        assertEquals(true,governance.check(key,"command").get("allowed"));
+        panel.ownerAction(1,id,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","backlog"));
+        assertEquals(false,governance.check(key,"command").get("allowed"));
+        assertNull(governance.check(key,"command").get("jobId"));
+    }
+
+    @Test void backlogRoundTrip() throws Exception {
+        db.execute("alter table jobs drop constraint if exists jobs_status_check");
+        db.execute("alter table jobs add constraint jobs_status_check check(status in ('planned','paused','running','blocked','done'))");
+        statusMigration.run(null);
+        long id=apply("create_job",Map.of("title","Later","plan","Keep this"));
+        apply("add_blocker",Map.of("id",id,"text","Waiting"));
+        var notes=call("list_jobs",Map.of()).at("/0/notes");
+        apply("update_job_status",Map.of("id",id,"status","backlog"));
+        var saved=call("list_jobs",Map.of("status","backlog")).get(0);
+        assertEquals(id,saved.path("id").asLong());
+        assertEquals(notes,saved.path("notes"));
+        assertEquals("Keep this",saved.path("plan").asText());
+        apply("update_job_status",Map.of("id",id,"status","planned"));
+        assertEquals(0,call("list_jobs",Map.of("status","backlog")).size());
+        undo();
+        assertEquals(id,call("list_jobs",Map.of("status","backlog")).at("/0/id").asLong());
+    }
+
     @Autowired StatusMigration statusMigration;
     @Test void pauseUpgradesExistingBoardAndPersistsAcrossUndo() throws Exception {
         db.execute("alter table jobs drop constraint if exists jobs_status_check");

@@ -77,6 +77,7 @@ export function JobControls({job,action,busy}) {
 }
 
 export default function JobCard({ job, action, busy, onDragStart, onDragEnd, checked, onToggle, now, selectedAt, canArchive }) {
+  const parked = job.status==='backlog'
   const [expanded, setExpanded] = useState(false);
   const notes = Array.isArray(job.notes) ? job.notes : [];
   const blockers=notes.filter(n=>n.kind==='blocker')
@@ -88,9 +89,9 @@ export default function JobCard({ job, action, busy, onDragStart, onDragEnd, che
   const selectedTime = selectedAt && now ? Math.max(0, Math.floor((new Date(now) - new Date(selectedAt)) / 60000)) : null;
 
   return (
-    <article data-job={job.id} draggable={!busy} onDragStart={onDragStart} onDragEnd={onDragEnd} className={`job-card${checked ? ' is-selected' : ''}`} aria-label={job.title} onClick={select}>
+    <article data-job={job.id} draggable={!busy && !parked} onDragStart={onDragStart} onDragEnd={onDragEnd} className={`job-card${checked ? ' is-selected' : ''}`} aria-label={job.title} onClick={select}>
       <div className="job-card__top">
-        <span className={`job-card__status job-card__status--${String(job.status || 'open').toLowerCase().replace(/[^a-z0-9_-]/g, '')}`} aria-label={`Status: ${statusLabel(job.status) || 'Open'}`} />
+        {!parked && <span className={`job-card__status job-card__status--${String(job.status || 'open').toLowerCase().replace(/[^a-z0-9_-]/g, '')}`} aria-label={`Status: ${statusLabel(job.status) || 'Open'}`} />}
         <span className="job-card__index">{'#'+job.id}</span>
         <div className="job-card__heading"><h3>{job.title}</h3><p>{job.plan}</p></div>
         <label className="job-card__check" onClick={(e) => e.stopPropagation()}>
@@ -99,7 +100,7 @@ export default function JobCard({ job, action, busy, onDragStart, onDragEnd, che
         </label>
       </div>
       <div className="job-card__meta">
-        {job.status && <span className="job-card__badge">{statusLabel(job.status)}</span>}
+        {!parked && job.status && <span className="job-card__badge">{statusLabel(job.status)}</span>}
          {!!(blockers.length-resolved) && <span className="job-card__badge open">{blockers.length-resolved} open</span>}
         {!!resolved && <span className="job-card__badge resolved">{resolved} resolved</span>}
         {!!attempts.length && <span className="job-card__badge partial">{attempts.length} workaround{attempts.length===1?'':'s'}</span>}
@@ -107,6 +108,10 @@ export default function JobCard({ job, action, busy, onDragStart, onDragEnd, che
         {updated && <span className="job-card__date">Updated {dateText(updated)}</span>}
         {selectedTime !== null && <span className="job-card__date">Selected {selectedTime}m ago</span>}
       </div>
+      {(parked || job.status==='planned') && <button type="button" className="ghost park-job" disabled={busy}
+        onClick={e=>{e.stopPropagation();action(job.id,'update_job_status',{status:parked?'planned':'backlog'})}}>
+        {parked?'Move to Planned':'Move to Backlog'}
+      </button>}
       <button className="job-card__expand" type="button" aria-expanded={expanded} onClick={(e) => { e.stopPropagation(); setExpanded((open) => !open); }}>
         {expanded ? 'Hide details' : `Details${notes.length ? ` · ${notes.length}` : ''}`}<span aria-hidden="true">{expanded ? '−' : '+'}</span>
       </button>

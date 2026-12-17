@@ -131,6 +131,10 @@ main select option{background:#111c2b;color:#edf5ff}
 main :focus-visible{outline:2px solid #82baff;outline-offset:3px}
 .finished{--accent:var(--done)}
 .col.idea-view{--c:#c8a8ff}
+.filter.backlog,.col.backlog-view{--accent:#68d9cb;--c:var(--accent)}
+.backlog-view textarea{flex:2 1 250px;min-width:0;max-width:100%;resize:vertical;background:#111c2b;color:#edf5ff;border:1px solid #40516e;border-radius:9px;padding:9px 12px;font:inherit}
+.backlog-view .job-card{cursor:pointer}
+.job-card .park-job{color:#86e3d6;font-size:.77rem;padding:4px 9px;margin:4px 0 8px}
 .idea-view form{margin-bottom:14px}
 .idea-view > .actions{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px}
 .idea-view button[aria-pressed=true]{border-color:var(--c);color:var(--c)}

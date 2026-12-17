@@ -21,12 +21,12 @@ export default function App() {
   const [now,setNow] = useState(Date.now)
   const [choice,setChoice] = useState({})
   const arrival=useRef(null)
-  function approved({ideaId,jobId},source,operation) {
+  function approved({ideaId,jobId},source,operation,destination) {
     if(!ideaId && !jobId)return
     arrival.current={project:board.projectId,revision:board.revision,source,
       selector:ideaId?`[data-idea="${ideaId}"]`:`[data-job="${jobId}"]`}
     if(ideaId || operation==='create_job' || operation==='update_job_status')
-      setChoice({project:board.projectId,value:ideaId?['idea']:[]})
+      setChoice({project:board.projectId,value:ideaId?['idea']:destination==='backlog'?['backlog']:[]})
   }
   useLayoutEffect(()=>{
     const move=arrival.current
@@ -48,17 +48,21 @@ export default function App() {
   },[board])
   const active = choice.project===board?.projectId ? choice.value || [] : []
   const ideas=active.includes('idea')
+  const backlog=active.includes('backlog')
   const archived=active.includes('archived')
   const setFilter = key => setChoice({project:board?.projectId,value:toggleFilter(active,key)})
   const busy = !!(saving||offline||changing)
   const change = (path,fields) => panel.change(path,fields,board.projectId)
-  const jobs = (board?.jobs || []).map(job=>job.status==='running' ? {...job,status:'inprogress'} : job)
+  const parked=(board?.jobs || []).filter(job=>job.status==='backlog')
+  const jobs = (board?.jobs || []).filter(job=>job.status!=='backlog').map(job=>job.status==='running' ? {...job,status:'inprogress'} : job)
   const [drag,setDrag] = useState(null)
   const [target,setTarget] = useState('')
   const statuses=['planned','paused','inprogress','blocked','done']
   function action(id,operation,fields,revision=board.revision) {
     return change('/jobs/'+id+'/action',{action:operation,revision,...fields}).then(ok=>{
-      if(ok && operation==='restore_job')setFilter('')
+      if(ok && operation==='restore_job')setFilter(board.archived.find(j=>j.id===id)?.status==='backlog'?'backlog':'')
+      if(ok && operation==='update_job_status' && (fields.status==='backlog'||backlog))
+        setFilter(fields.status==='backlog'?'backlog':'')
       return ok
     })
   }
@@ -81,7 +85,7 @@ export default function App() {
       action(drag.id,'update_job_status',{status},drag.revision)
     endDrag()
   }
-  const visible = filteredJobs(jobs,ideas || archived ? [] : active)
+  const visible = filteredJobs(jobs,ideas || backlog || archived ? [] : active)
   function count(key) {
     if (!key) return jobs.length
     if (key==='idea') return board?.ideas.length || 0
@@ -123,6 +127,8 @@ export default function App() {
           <button key={key} className={'filter '+key} aria-pressed={key ? active.includes(key) : !active.length} onClick={()=>setFilter(key)}>
             {label} <b>{count(key)}</b>
           </button>)}
+        <button className="filter backlog" aria-pressed={backlog} onClick={()=>setFilter('backlog')}>
+          Backlog <b>{parked.length}</b></button>
         {board?.archived && <button className="filter archived" aria-pressed={archived} onClick={()=>setFilter('archived')}>
           Archived <b>{board.archived.length}</b></button>}
         <small role="status">{offline ? 'Offline' : busy ? 'Saving…' : !board ? 'Loading…' : error ? 'Check selection' : '✓ Synced'}</small>
@@ -131,7 +137,26 @@ export default function App() {
         <strong>{visible.length} of {jobs.length} jobs</strong> match {active.map(k=>filters[k]).join(' + ')}
         <button type="button" onClick={()=>setFilter('')}>Clear filters</button>
       </div>}
-      {archived && board?.archived
+      {backlog && board
+        ? <section className="col idea-view backlog-view" key={board.projectId} aria-label="Backlog">
+          <form onSubmit={async e=>{
+            e.preventDefault()
+            const form=e.currentTarget
+            const {title,plan}=Object.fromEntries(new FormData(form))
+            if(title.trim() && plan.trim() && await change('/backlog',{title,plan}))form.reset()
+          }}>
+            <input required pattern=".*\S.*" maxLength={200} name="title" aria-label="Backlog title" placeholder="Job title" disabled={busy}/>
+            <textarea required name="plan" rows={2} aria-label="Backlog plan" placeholder="Plan or description" disabled={busy}
+              onInput={e=>e.target.setCustomValidity(e.target.value.trim()?'':'Enter a plan')}/>
+            <button type="submit" disabled={busy}>Add to Backlog</button>
+          </form>
+          {!parked.length && <div className="empty">No backlog jobs. Add one here or move a job from Planned.</div>}
+          <div className="idea-grid">
+            {parked.map(job=><JobCard key={job.id} job={job} action={action} busy={busy} canArchive={!!board.archived}
+              checked={selected.has(job.id)} onToggle={id=>toggle([id])} now={now} selectedAt={selected.has(job.id)?job.selectedAt:null}/>)}
+          </div>
+        </section>
+        : archived && board?.archived
         ? <section className="idea-grid" aria-label="Archived jobs">
           {!board.archived.length && <div className="empty">No archived jobs</div>}
           {board.archived.map(job=><article className="job-card archived-card" key={job.id}>
