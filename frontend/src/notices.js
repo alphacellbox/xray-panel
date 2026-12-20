@@ -1,6 +1,7 @@
 import { statusLabel } from './status.js'
 
 export const names = {reopen_blocked:'Reopened · uncovered blocker',return_to_progress:'Returned to Inprogress · no open blockers',add_blocker:'Add blocker',add_workaround:'Add workaround',resolve_blocker:'Resolve blocker',
+  add_gap:'Record gap',set_job_progress:'Update estimate',report_job_activity:'Report job activity',decide_gap:'Gap decision',gap_weights:'Penalty weights changed',
   update_workaround:'Update workaround',create_project:'Create project', move_job:'Move job', add_idea:'Add idea',create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
   archive_job:'Archive job',restore_job:'Restore job',
   archive_idea:'Archive idea',restore_idea:'Restore idea',delete_idea:'Delete idea',
@@ -8,6 +9,40 @@ export const names = {reopen_blocked:'Reopened · uncovered blocker',return_to_p
 
 const index = list => new Map(list.map(item=>[item.id,item]))
 const label = job => '#'+job.id+' · '+job.title
+
+const alertNames={...names,selection:'Selection saved',permissions:'AI permissions changed',
+  move_job:'Job moved to this project',
+  rename_project:'Project renamed',delete_project:'Project deleted',restore_project:'Project restored',
+  policy:'Project rules changed',global_policy:'Global rules changed',revoke:'Execution revoked',
+  purge_job:'Job permanently deleted',purge_idea:'Idea permanently deleted',
+  pending:'Approval needed',approved:'Request approved',rejected:'Request declined',
+  create_job:'Job added',edit_job:'Job edited',update_job_status:'Job moved',add_job_note:'Note added',
+  add_blocker:'Blocker added',resolve_blocker:'Blocker resolved',add_workaround:'Workaround added',
+  update_workaround:'Workaround updated',add_idea:'Idea added',create_project:'Project created'}
+
+export function projectAlert(row) {
+  const {id,operation:op,detail,jobId,requestId,projectName,projectId,createdAt}=row
+  const project=`${projectName} (#${projectId})`
+  const decision=['pending','approved','rejected'].includes(op)
+  const subject=[jobId && `Job #${jobId}`,row.title,requestId && `Request #${requestId}`].filter(Boolean)
+  let title=alertNames[op] || op
+  if(detail && decision)subject.push(names[detail] || detail)
+  else if(detail && op==='update_job_status')title+=' to '+statusLabel(detail)
+  else if(detail)subject.push(statusLabel(detail))
+  const tone=op==='pending'?'waiting':op==='selection'?'quiet':
+    ['blocked','blocker','failed'].includes(detail)||['add_blocker','revoke','rejected'].includes(op)?'danger':
+    detail==='done'||['approved','resolve_blocker'].includes(op)?'good':op.includes('idea')?'idea':'info'
+  return {id,project,createdAt,title,detail:subject.join(' · '),tone,approvalId:op==='pending'?requestId:null}
+}
+
+export function desktopAlert(event,host=window) {
+  if(!host.document.hidden || host.Notification?.permission!=='granted' || !event.id)return
+  try {
+    const popup=new host.Notification(event.project,{body:[event.title,event.detail].filter(Boolean).join(' · '),
+      tag:'xray-event-'+event.id,silent:true})
+    popup.onclick=()=>{host.focus();popup.close()}
+  } catch { /* A browser may expose Notification without desktop support. */ }
+}
 
 // Compare confirmed snapshots only. Polls never imply new activity by themselves.
 export function changes(before,after) {
@@ -19,9 +54,10 @@ export function changes(before,after) {
     return list.filter(item=>!known.has(item.id))
   }
   const entering=before?.projectId!==after.projectId
-  for(const p of fresh(entering ? [] : before.pending,after.pending)){
+  for(const p of fresh(before?.pending || [],after.pending)){
     events.push({approvalId:p.id,tone:'waiting',title:'Approval needed',
-      detail:'#'+p.id+' · '+(names[p.operation] || p.operation)+' · '+
+      project:`${p.projectName} (#${p.projectId})`,
+      detail:p.projectName+' (#'+p.projectId+') · Request #'+p.id+' · '+(names[p.operation] || p.operation)+' · '+
         (p.args.currentTitle || p.args.title || p.args.name || p.args.text || 'Selection')})
   }
   if(entering){

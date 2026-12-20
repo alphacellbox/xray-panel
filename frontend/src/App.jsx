@@ -4,8 +4,12 @@ import Permissions from './Permissions'
 import StatusMoves from './StatusMoves'
 import { createPanel, request } from './panel'
 import { Projects, Ideas } from './Projects'
-import JobCard, { JobControls } from './JobCard'
-import { Notice } from './Notice'
+import JobCard, { JobArticle, JobControls } from './JobCard'
+import { ArchivedActivity } from './JobActivity.jsx'
+import { usePlanDrafts } from './usePlanDrafts.js'
+import MoveJobMenu from './MoveJobMenu'
+import { Notice, AlertSettings } from './Notice'
+import { DoneProgress, GapView, Progress } from './Gaps'
 import { useNotices } from './useNotices'
 import { statusLabel } from './status'
 import Activity from './Activity'
@@ -17,9 +21,10 @@ import { filters, matches, filteredJobs, toggleFilter } from './filters'
 export default function App() {
   const [{ board, selected, error, saving, offline, changing }, publish] = useState({selected:new Set()})
   const [panel] = useState(()=>createPanel(request,publish))
-  const {notice,dismiss,announce,sound,toggleSound}=useNotices(board,offline,error)
+  const {notice,dismiss,announce,sound,toggleSound,alerts}=useNotices(board,offline,error)
   const [now,setNow] = useState(Date.now)
   const [choice,setChoice] = useState({})
+  const editorFor = usePlanDrafts()
   const arrival=useRef(null)
   function approved({ideaId,jobId},source,operation,destination) {
     if(!ideaId && !jobId)return
@@ -53,10 +58,26 @@ export default function App() {
   const setFilter = key => setChoice({project:board?.projectId,value:toggleFilter(active,key)})
   const busy = !!(saving||offline||changing)
   const change = (path,fields) => panel.change(path,fields,board.projectId)
-  const parked=(board?.jobs || []).filter(job=>job.status==='backlog')
-  const jobs = (board?.jobs || []).filter(job=>job.status!=='backlog').map(job=>job.status==='running' ? {...job,status:'inprogress'} : job)
+  const cards=(board?.jobs || []).map(j=>({...j,activity:board.activity?.[j.id],offline,
+    progress:board.progress ? board.progress[j.id] || {} : undefined}))
+  const parked=cards.filter(job=>job.status==='backlog')
+  const jobs = cards.filter(job=>job.status!=='backlog').map(job=>job.status==='running' ? {...job,status:'inprogress'} : job)
   const [drag,setDrag] = useState(null)
   const [target,setTarget] = useState('')
+  const [move,setMove] = useState(null)
+  const openMove = board?.canMoveJobs ? (job, e) => {
+    if (busy || drag) return
+    const trigger = e.currentTarget
+    const rect = trigger.getBoundingClientRect()
+    const pointer = e.type === 'contextmenu' && (e.clientX || e.clientY)
+    e.preventDefault()
+    e.stopPropagation()
+    setMove({job, trigger, revision:board.revision,
+      x:pointer ? e.clientX : rect.left + 12,
+      y:pointer ? e.clientY : Math.min(rect.bottom + 4, rect.top + 42)})
+  } : null
+  // A refreshed board invalidates the list of project names and the job snapshot together.
+  if (move && (busy || drag || !openMove || move.revision !== board.revision || move.job.projectId !== board.projectId)) setMove(null)
   const statuses=['planned','paused','inprogress','blocked','done']
   function action(id,operation,fields,revision=board.revision) {
     return change('/jobs/'+id+'/action',{action:operation,revision,...fields}).then(ok=>{
@@ -115,10 +136,10 @@ export default function App() {
           {board?.governance && <Governance key={'governance-'+board.projectId} board={board} change={change} busy={busy}/>}
           {board?.actionOptions && <Permissions key={board.projectId} board={board} change={change} busy={busy}/>}
           <button className={'ghost '+(sound?'active':'')} data-sound-toggle onClick={toggleSound} aria-pressed={sound} title="Two notes for approvals, a soft low tone for updates">Sound {sound?'on':'off'}</button>
+          <AlertSettings {...alerts}/>
         </div>
       </header>
       {board && <Projects key={'project-'+board.projectId} board={board} busy={busy} change={change}/>}
-      <p className="hint">Drag cards to change status. Select jobs, wait for “Synced”, then ask your AI to read your selection. Approve proposed changes here.</p>
       {offline && <p className="error" role="alert">⚠ Panel offline. Displayed information may be outdated. Retrying…</p>}
       {error && <p className="error" role="alert">⚠ {error} <button className="ghost" onClick={panel.dismiss}>Dismiss</button></p>}
       {board && <Activity key={'activity-'+board.projectId} board={board} announce={announce} refresh={panel.refresh} saving={busy} onApproved={approved}/>}
@@ -127,6 +148,7 @@ export default function App() {
           <button key={key} className={'filter '+key} aria-pressed={key ? active.includes(key) : !active.length} onClick={()=>setFilter(key)}>
             {label} <b>{count(key)}</b>
           </button>)}
+        {board?.progress && <GapView key={board.projectId} board={board} change={change} busy={busy}/>}
         <button className="filter backlog" aria-pressed={backlog} onClick={()=>setFilter('backlog')}>
           Backlog <b>{parked.length}</b></button>
         {board?.archived && <button className="filter archived" aria-pressed={archived} onClick={()=>setFilter('archived')}>
@@ -152,19 +174,21 @@ export default function App() {
           </form>
           {!parked.length && <div className="empty">No backlog jobs. Add one here or move a job from Planned.</div>}
           <div className="idea-grid">
-            {parked.map(job=><JobCard key={job.id} job={job} action={action} busy={busy} canArchive={!!board.archived}
+            {parked.map(job=><JobCard key={job.id} job={job} editor={editorFor(job)} action={action} busy={busy} canArchive={!!board.archived} openMove={openMove}
               checked={selected.has(job.id)} onToggle={id=>toggle([id])} now={now} selectedAt={selected.has(job.id)?job.selectedAt:null}/>)}
           </div>
         </section>
         : archived && board?.archived
         ? <section className="idea-grid" aria-label="Archived jobs">
           {!board.archived.length && <div className="empty">No archived jobs</div>}
-          {board.archived.map(job=><article className="job-card archived-card" key={job.id}>
+          {board.archived.map(job=><JobArticle job={job} className="job-card archived-card" key={job.id} openMove={openMove}>
             <small>#{job.id} · {statusLabel(job.status)} · {job.notes.length} notes</small>
             <h3>{job.title}</h3>
             <p className="job-card__detail-text">{job.plan}</p>
-            <JobControls job={job} busy={busy} action={action}/>
-          </article>)}
+            {board.activity?.[job.id] && <ArchivedActivity job={{...job,activity:board.activity[job.id],offline}} now={now} editor={editorFor(job)}/>}
+            {board.progress && <Progress job={{...job,progress:board.progress[job.id]||{}}}/>}
+            <JobControls job={job} busy={busy} action={action} openMove={openMove}/>
+          </JobArticle>)}
         </section>
         : ideas && board
         ? <Ideas key={board.projectId} board={board} busy={busy} change={change}/>
@@ -178,6 +202,7 @@ export default function App() {
             onDragOver={e=>{if(accepts(status)){e.preventDefault();e.dataTransfer.dropEffect='move';setTarget(status)}}}
             onDragLeave={e=>{if(!e.currentTarget.contains(e.relatedTarget))setTarget('')}}
             onDrop={e=>drop(e,status)}>
+            {status==='done' && board?.progress && <DoneProgress key={board.projectId} jobs={jobs}/>}
             <div className="col-head">
               <label className="check">
                 <input type="checkbox" checked={n>0&&n===list.length} disabled={!list.length}
@@ -190,7 +215,7 @@ export default function App() {
             {unavailable && <p className="drop-reason" role="status">{status==='done'
               ? 'Resolve or add a Partial or Successful workaround for '+drag.uncovered.map(id=>'B-'+String(id).padStart(2,'0')).join(', ')+'.'
               : 'This job has no open blocker.'}</p>}
-            {list.map(job=><JobCard key={job.id} job={job} action={action} busy={busy} canArchive={!!board?.archived}
+            {list.map(job=><JobCard key={job.id} job={job} editor={editorFor(job)} action={action} busy={busy} canArchive={!!board?.archived} openMove={openMove}
               onDragStart={e=>startDrag(e,job)} onDragEnd={endDrag} checked={selected.has(job.id)}
               onToggle={id=>toggle([id])} now={now} selectedAt={selected.has(job.id)?job.selectedAt:null}/>)}
             {!list.length && <div className="empty">{!board?'Waiting for jobs…':active.length?'No matching jobs':'No jobs yet'}</div>}
@@ -198,5 +223,6 @@ export default function App() {
         })}
       </div></StatusMoves>}
     </main>
+    {move && <MoveJobMenu move={move} board={board} action={action} setMove={setMove}/>}
   </>
 }

@@ -1,8 +1,13 @@
 import { useState } from 'react'
+import ProjectMenu from './ProjectMenu'
+import { projectGroups } from './projectGroups'
 
 export function Projects({board, busy, change}) {
   const [creating,setCreating] = useState(false)
   const [name,setName] = useState('')
+  const groups = projectGroups(board.projects, board.folders)
+  const parent = board.folders?.find(folder => folder.projectIds.includes(board.projectId))
+  const reserved = creating && board.deletedProjects?.some(p=>p.name.toLowerCase()===name.trim().toLowerCase())
   async function create(e) {
     e.preventDefault()
     if (name.trim() && await change('/project',{name:name.trim()})) {
@@ -11,20 +16,29 @@ export function Projects({board, busy, change}) {
     }
   }
   return <section className="project-row" aria-label="Project controls">
-    <label className="project-picker">
-      <span>Project</span>
-      <select disabled={busy} value={board.projectId}
-        onChange={e=>change('/project',{targetProjectId:Number(e.target.value)})}>
-        {board.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
-      </select>
-    </label>
+    <div className="project-chooser">
+      <label className="project-picker">
+        <span>Viewing Project</span>
+        <select disabled={busy} value={board.projectId}
+          onChange={e=>change('/project',{targetProjectId:Number(e.target.value)})}>
+          {groups.map(group => {
+            const options = group.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)
+            return group.label ? <optgroup key={group.id} label={group.label}>{options}</optgroup> : options
+          })}
+        </select>
+      </label>
+      {board.deletedProjects && <ProjectMenu board={board} busy={busy} change={change}/>}
+    </div>
     <button type="button" className="ghost" disabled={busy} aria-expanded={creating}
       onClick={()=>setCreating(!creating)}>{creating?'Cancel':'+ New project'}</button>
-    <small>Project #{board.projectId} · Shared with chat</small>
+    <small>#{board.projectId}</small>
+    {parent && <small className="project-folder-name" title={parent.name}>Folder: {parent.name}</small>}
     {creating && <form onSubmit={create}>
       <input autoFocus aria-label="Project name" placeholder="Project name" value={name}
         onChange={e=>setName(e.target.value)} maxLength={120} required />
-      <button disabled={busy||!name.trim()} className="ghost accept">Create and open</button>
+      <button disabled={busy||!name.trim()||reserved} className="ghost accept">Create and open</button>
+      {reserved &&
+        <small>That name is reserved. Open ⋯ → Deleted projects to restore it.</small>}
     </form>}
   </section>
 }

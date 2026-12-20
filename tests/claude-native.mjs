@@ -65,7 +65,8 @@ try{
   const hooks=[{hooks:[{type:'command',command,timeout:8}]}]
   await writeFile(join(home,'settings.json'),JSON.stringify({hooks:{UserPromptSubmit:hooks,PreToolUse:hooks}}))
   const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(path|pathext|systemroot|comspec|windir|temp|tmp|programfiles|programfiles\(x86\)|programdata|localappdata|appdata|username|claude_code_git_bash_path)$/i.test(k)))
-  Object.assign(env,{HOME:work,USERPROFILE:work,CLAUDE_CONFIG_DIR:home,ANTHROPIC_BASE_URL:endpoint,
+  Object.assign(env,{XRAY_PROJECT_ID:process.env.XRAY_PROJECT_ID,XRAY_JOB_ID:process.env.XRAY_JOB_ID,
+    HOME:work,USERPROFILE:work,CLAUDE_CONFIG_DIR:home,ANTHROPIC_BASE_URL:endpoint,
     ANTHROPIC_API_KEY:'synthetic-only',CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC:'1',DISABLE_AUTOUPDATER:'1',
     NO_PROXY:'localhost,127.0.0.1',HTTPS_PROXY:'http://127.0.0.1:1',HTTP_PROXY:'http://127.0.0.1:1'})
   const cli=spawn(process.env.XRAY_CLAUDE_EXE||'claude',['-p','Write the test fixture','--session-id',id,'--no-session-persistence',

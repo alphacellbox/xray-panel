@@ -3,6 +3,7 @@
   "version": "1.0.0",
   "type": "module",
   "private": true,
+  "dependencies": {"effect":"4.2.1"},
   "exports": "./opencode.mjs",
   "main": "./opencode.mjs"
 }

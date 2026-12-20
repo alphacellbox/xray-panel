@@ -13,7 +13,9 @@ export function createPanel(request, publish) {
     const ticket = ++sequence
     loading = true
     try {
-      const query = !force && board ? '?since=' + board.revision : ''
+      // Reconnect with a complete snapshot: a restarted panel can have new fields
+      // even when the owner's last saved revision is unchanged.
+      const query = !force && !offline && board ? '?since=' + board.revision : ''
       const next = await request('/board' + query)
       if (ticket !== sequence || saving) return
       offline = false
@@ -76,9 +78,10 @@ export function createPanel(request, publish) {
       await request(path,'POST',{...fields,projectId})
       ok=true
     } catch (e) {
-      error = path.endsWith('/action') ? (e.status===409 ? 'Board changed. Review the refreshed card and try again.' : 'Could not confirm the job change. Check the card before retrying.')
-        : e.status===409 && path==='/ai-permissions' ? 'Permissions or active project changed. Reopen settings to review.'
-          : e.status===409 ? 'Project changed. Check the active project and try again.'
+      error = path==='/project/folder' ? (e.status===409 ? 'Board changed. Reopen Project folders and review the projects.' : 'Check the folder name and projects before trying again.')
+        : path.endsWith('/action') ? (e.status===409 ? 'Board changed. Review the refreshed card and try again.' : 'Could not confirm the job change. Check the card before retrying.')
+        : e.status===409 && path==='/ai-permissions' ? 'Permissions or project view changed. Reopen settings to review.'
+          : e.status===409 ? 'Project changed. Check which project you’re viewing and try again.'
         : e.status===400 ? 'Check your input. Project names must be unique.'
         : 'Could not confirm this change. Check the board before trying again.'
     } finally {
@@ -102,6 +105,6 @@ export async function request(path, method = 'GET', body) {
   })
   if (!r.ok) throw Object.assign(new Error('HTTP ' + r.status), { status: r.status })
   if (r.status === 204) return null
-  if (method === 'POST' && !path.endsWith('/approve')) { await r.text(); return null }
+  if (method === 'POST' && !path.split('?')[0].endsWith('/approve')) { await r.text(); return null }
   return r.json()
 }

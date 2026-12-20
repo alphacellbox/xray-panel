@@ -98,6 +98,11 @@ public class Job {
     @Column(nullable=false,columnDefinition="bigint default 1 references panel_projects(id)")
     private Long projectId=1L;
     public Long getProjectId() { return projectId; }
+    void moveTo(long project) {
+        projectId=project;
+        selected=false;
+        selectedAt=null;
+    }
     protected Job() {}
     Job(long project) { projectId=project; }
 

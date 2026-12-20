@@ -1,0 +1,17 @@
+.work-summary,.work-details{min-width:0;overflow-wrap:anywhere;font-size:12px;line-height:1.45;color:#d3deef}
+.work-summary{margin:9px 0 5px;padding:1px 0 1px 9px;border-left:2px solid #7389c4}
+.work-summary>div{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 8px;justify-content:space-between;color:#b1c9ff;font-size:11px}
+.work-summary p,.work-details p{margin:3px 0;white-space:pre-wrap}
+.work-summary time,.work-details small{color:#a6b8d0;font-size:11px}
+.work-summary .work-next{color:#afbed3}
+.work-summary b,.work-details b{font-weight:600;color:#acc9ff}
+.work-summary.work-failed{border-color:#ff8b94}
+.work-failed strong{color:#ffa5ad}
+.work-warning{color:#ffcf80;font-weight:600;font-size:11px}
+.work-details{margin-bottom:10px}
+.work-details summary{cursor:pointer;color:#bacdf8;font-size:12px;line-height:1.5;padding:4px 0}
+.work-details details>div{border-left:1px solid #455775;padding:3px 0 3px 8px;margin:0 0 9px}
+.work-details small{display:block}
+.job-card .work-details .work-small{padding:3px 7px;font-size:11px;min-height:24px;width:auto;max-width:100%;white-space:normal;line-height:1.4;margin:3px 0}
+.work-editor textarea{display:block;margin:4px 0;width:100%;box-sizing:border-box;resize:vertical;padding:7px;background:#0b1527;color:#edf2ff;border:1px solid #516388;border-radius:6px;font:inherit}
+.work-details :focus-visible{outline:2px solid #a7c4ff;outline-offset:2px}

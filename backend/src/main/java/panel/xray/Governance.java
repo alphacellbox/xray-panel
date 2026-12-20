@@ -15,6 +15,7 @@ public class Governance {
     private final SelectionService selection;
     private final ObjectMapper mapper;
     private final JobRepository jobs;
+    @org.springframework.beans.factory.annotation.Autowired private JobActivity activity;
     Governance(JdbcTemplate db, SelectionService selection, ObjectMapper mapper, JobRepository jobs) {
         this.db=db; this.selection=selection; this.mapper=mapper; this.jobs=jobs;
     }
@@ -44,37 +45,10 @@ public class Governance {
 
     Map<String,Object> settings(long project) {
         return Map.of("global",defaults().setAll(rules(0)),"local",rules(project),
-            "globalVersion",revision(0),"localVersion",revision(project),
-            "bindings",db.queryForList("select session_key as session, job_id as job, revision from panel_bindings where project_id=? order by session_key",project));
+            "globalVersion",revision(0),"localVersion",revision(project));
     }
     private void conflict(boolean stale) {
         if(stale) throw new ResponseStatusException(HttpStatus.CONFLICT,"Refresh governance");
-    }
-    private void validateSession(String session) {
-        if(session==null || !session.matches("(codex|claude|opencode)-[a-f0-9]{16}"))
-            throw new IllegalArgumentException("Use the session code from the harness");
-    }
-    // Captured at proposal time under selection.lock(). Never infer an agent
-    // from the last client, active project, request actor or arrival order.
-    void describeLink(long project, String key, ObjectNode proposal) {
-        validateSession(key);
-        var rows=db.queryForList("select project_id,job_id,revision from panel_bindings where session_key=?",key);
-        proposal.put("session",key).put("linkRevision",0L);
-        if(!rows.isEmpty()) {
-            var row=rows.getFirst();
-            if((Long)row.get("project_id")!=project) throw new IllegalArgumentException("Session belongs to another project");
-            proposal.put("linkRevision",(Long)row.get("revision"));
-            if(row.get("job_id")!=null) proposal.put("previousJob",(Long)row.get("job_id"));
-        }
-    }
-
-    void bind(long project,String key,Long job,long version) {
-        int changed=db.update("""
-            insert into panel_bindings(session_key,project_id,job_id) values (?,?,?)
-            on conflict(session_key) do update set job_id=excluded.job_id, revision=panel_bindings.revision+1
-            where panel_bindings.project_id=excluded.project_id and panel_bindings.revision=?
-            """,key,project,job,version);
-        conflict(changed!=1);
     }
 
     @Transactional
@@ -85,12 +59,14 @@ public class Governance {
         if(!body.path("version").isIntegralNumber() || !body.path("version").canConvertToLong())
             throw new IllegalArgumentException();
         long version=body.path("version").asLong();
-        if(body.has("session")) {
-            String key=body.path("session").asText();
-            validateSession(key);
-            Long job=body.hasNonNull("job")?PanelService.number(body,"job"):null;
-            if(job!=null) conflict(!active(project,job));
-            bind(project,key,job,version);
+        if(body.has("revokeJob")) {
+            conflict(version!=selection.revision());
+            long id=PanelService.number(body,"revokeJob");
+            conflict(!active(project,id));
+            revoke(id);
+            activity.state(project,id,"Panel",null,"revoke","Execution approval revoked","Wait for a new approval");
+            selection.alert(project,id,null,"revoke",null);
+            db.update("update panel_requests set state='rejected',resolved_at=now() where job_id=? and state='pending' and operation='update_job_status' and args::jsonb->>'status'='inprogress'",id);
         } else {
             long scope=switch(body.path("scope").asText()) {
                 case "global" -> 0L;
@@ -108,44 +84,47 @@ public class Governance {
                 insert into panel_governance(scope,rules,revision) values(?,?,1)
                 on conflict(scope) do update set rules=excluded.rules, revision=panel_governance.revision+1
                 """,scope,values.toString());
+            selection.alert(project,null,null,scope==0?"global_policy":"policy",null);
         }
         selection.bump();
     }
-    private boolean active(long project,long job) {
-        return jobs.findById(job).filter(j->j.getProjectId()==project && !j.isArchived()
+    boolean active(long project,long job) {
+        return db.queryForObject("""
+            select exists(select 1 from panel_execution e join panel_projects p on p.id=e.project_id
+                          where e.job_id=? and e.project_id=? and p.deleted_at is null)
+            """,
+            Boolean.class,job,project) && jobs.findById(job).filter(j->j.getProjectId()==project && !j.isArchived()
             && j.getStatus()==Job.Status.running).isPresent();
     }
     void revoke(long job) {
-        db.update("update panel_bindings set job_id=null,revision=revision+1 where job_id=?",job);
+        db.update("delete from panel_execution where job_id=?",job);
+    }
+    void approve(long project,long job) {
+        db.update("insert into panel_execution(project_id,job_id) values(?,?) on conflict do nothing",project,job);
     }
     // Check on each call. No authorization cached by the server or issued by MCP.
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public Map<String,Object> check(String key,String action) {
-        validateSession(key);
+    public Map<String,Object> check(long project,long job,String action) {
         if(!Set.of("read","edit","command","delegate","other","context").contains(action))
             throw new IllegalArgumentException("Unknown action");
-        var rows=db.queryForList("select project_id,job_id from panel_bindings where session_key=?",key);
-        long current=selection.active();
-        boolean linked=!rows.isEmpty();
-        long project=linked?(Long)rows.getFirst().get("project_id"):current;
-        Long job=linked?(Long)rows.getFirst().get("job_id"):null;
         var policy=effective(project);
-        boolean managed=linked || policy.path("strict").asBoolean();
-        boolean needsGrant=switch(action) {
-            case "context" -> false;
-            case "read" -> !policy.path("read").asBoolean();
-            default -> policy.path(action).asBoolean(true);
-        };
-        boolean allowed=!managed || (!linked ? !needsGrant :
-            job!=null && current==project && active(project,job));
+        boolean allowed=active(project,job);
         var answer=new LinkedHashMap<String,Object>();
         answer.put("projectId",project);
         answer.put("jobId",job);
-        answer.put("managed",managed);
+        answer.put("managed",true);
         answer.put("allowed",allowed);
-        answer.put("reason",allowed?"OK":linked && job!=null?
-            "Job suspended or project inactive. Resume the job in its project. No new link required.":linked?"Session stopped. Review its project and link an active job.":"Link this session to an inprogress job in AI Governance.");
-        if(project==current)answer.put("rules",policy);
+        answer.put("reason",allowed?"OK":"This job is not approved and Inprogress in this project.");
+        if(allowed){
+            var summary=activity.summaries(project,job).get(job);
+            // Only version and timing information crosses into the host hook. No project text.
+            var hint=mapper.createObjectNode().put("revision",summary.path("revision").asLong())
+                .put("planRevision",summary.path("planRevision").asLong()).put("kind",summary.path("kind").asText(""))
+                .put("updatedAt",summary.path("updatedAt").asText(""))
+                .put("automatic",db.queryForObject("select ai_actions::jsonb @> '[\"report_job_activity\"]'::jsonb from panel_projects where id=?",Boolean.class,project));
+            answer.put("activity",hint);
+        }
+        answer.put("rules",policy);
         return answer;
     }
 }

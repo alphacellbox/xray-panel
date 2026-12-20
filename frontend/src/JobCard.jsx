@@ -1,4 +1,6 @@
 import { statusLabel } from './status'
+import { Progress } from './Gaps'
+import { ActivitySummary, ActivityDetails } from './JobActivity.jsx'
 import { useState } from 'react';
 import './JobCard.css';
 
@@ -59,7 +61,20 @@ function Blocker({note,attempts,job,action,busy}) {
   </li>
 }
 
-export function JobControls({job,action,busy}) {
+export function JobArticle({job, openMove, ...props}) {
+  function show(e) {
+    if (e.target.closest('input, textarea, select, [contenteditable]')) return
+    openMove(job, e)
+  }
+  function shortcut(e) {
+    if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) show(e)
+  }
+  return <article {...props} data-job={job.id} aria-label={job.title}
+    tabIndex={openMove ? 0 : undefined} aria-haspopup={openMove ? 'menu' : undefined}
+    aria-keyshortcuts={openMove ? 'Shift+F10' : undefined} onKeyDown={openMove && shortcut} onContextMenu={openMove && show}/>
+}
+
+export function JobControls({job,action,busy,openMove}) {
   function remove(){
     if(window.confirm(`Delete #${job.id} “${job.title}” permanently?\nIts notes, requests and job history will be deleted. This cannot be undone.`))
       action(job.id,'purge_job',{confirmTitle:job.title})
@@ -69,6 +84,8 @@ export function JobControls({job,action,busy}) {
       action(job.id,'archive_job',{})
   }
   return <div className="actions job-controls">
+    {openMove && <button type="button" className="ghost move-job" disabled={busy} aria-haspopup="menu"
+      onClick={e=>openMove(job,e)}>Move to project</button>}
     {job.archived
       ? <button className="ghost" disabled={busy} onClick={()=>action(job.id,'restore_job',{})}>Restore to {statusLabel(job.status)}</button>
       : <button className="ghost" disabled={busy} onClick={archive}>Archive</button>}
@@ -76,9 +93,12 @@ export function JobControls({job,action,busy}) {
   </div>
 }
 
-export default function JobCard({ job, action, busy, onDragStart, onDragEnd, checked, onToggle, now, selectedAt, canArchive }) {
+export default function JobCard({ job, editor, action, busy, onDragStart, onDragEnd, checked, onToggle, now, selectedAt, canArchive, openMove }) {
   const parked = job.status==='backlog'
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(!!editor.draft);
+  // While editing, show a separate saved copy only for a conflicting change.
+  const showSavedPlan = !job.activity || !editor.draft ||
+    (editor.draft.base !== job.activity.planRevision && editor.draft.text !== job.plan)
   const notes = Array.isArray(job.notes) ? job.notes : [];
   const blockers=notes.filter(n=>n.kind==='blocker')
   const resolved=blockers.filter(n=>n.resolvedAt).length
@@ -89,18 +109,20 @@ export default function JobCard({ job, action, busy, onDragStart, onDragEnd, che
   const selectedTime = selectedAt && now ? Math.max(0, Math.floor((new Date(now) - new Date(selectedAt)) / 60000)) : null;
 
   return (
-    <article data-job={job.id} draggable={!busy && !parked} onDragStart={onDragStart} onDragEnd={onDragEnd} className={`job-card${checked ? ' is-selected' : ''}`} aria-label={job.title} onClick={select}>
+    <JobArticle job={job} openMove={openMove} draggable={!busy && !parked} onDragStart={onDragStart} onDragEnd={onDragEnd} className={`job-card${checked ? ' is-selected' : ''}`} onClick={select}>
       <div className="job-card__top">
         {!parked && <span className={`job-card__status job-card__status--${String(job.status || 'open').toLowerCase().replace(/[^a-z0-9_-]/g, '')}`} aria-label={`Status: ${statusLabel(job.status) || 'Open'}`} />}
         <span className="job-card__index">{'#'+job.id}</span>
-        <div className="job-card__heading"><h3>{job.title}</h3><p>{job.plan}</p></div>
+        <div className="job-card__heading"><h3>{job.title}</h3>{!expanded && <p>{job.plan}</p>}</div>
         <label className="job-card__check" onClick={(e) => e.stopPropagation()}>
           <input type="checkbox" checked={Boolean(checked)} onChange={select} aria-label={`Select ${job.title || job.name || 'plan'}`} />
           <span aria-hidden="true" />
         </label>
       </div>
+      {job.activity && <ActivitySummary job={job} now={now}/>}
+      <Progress job={job}/>
       <div className="job-card__meta">
-        {!parked && job.status && <span className="job-card__badge">{statusLabel(job.status)}</span>}
+        {!parked && job.status && <span className="job-card__badge">{job.status==='done' && job.progress?.open ? `Done with ${job.progress.open} open gap${job.progress.open===1?'':'s'}` : statusLabel(job.status)}</span>}
          {!!(blockers.length-resolved) && <span className="job-card__badge open">{blockers.length-resolved} open</span>}
         {!!resolved && <span className="job-card__badge resolved">{resolved} resolved</span>}
         {!!attempts.length && <span className="job-card__badge partial">{attempts.length} workaround{attempts.length===1?'':'s'}</span>}
@@ -113,10 +135,11 @@ export default function JobCard({ job, action, busy, onDragStart, onDragEnd, che
         {parked?'Move to Planned':'Move to Backlog'}
       </button>}
       <button className="job-card__expand" type="button" aria-expanded={expanded} onClick={(e) => { e.stopPropagation(); setExpanded((open) => !open); }}>
-        {expanded ? 'Hide details' : `Details${notes.length ? ` · ${notes.length}` : ''}`}<span aria-hidden="true">{expanded ? '−' : '+'}</span>
+        {expanded ? 'Hide details' : editor.draft ? 'Details · Plan draft' : `Details${notes.length ? ` · ${notes.length}` : ''}`}<span aria-hidden="true">{expanded ? '−' : '+'}</span>
       </button>
       {expanded && <section className="job-card__details" onClick={e=>e.stopPropagation()} aria-label="Plan details">
-        {job.plan && <p className="job-card__detail-text">{job.plan}</p>}
+        {showSavedPlan && job.plan && <p className="job-card__detail-text">{job.plan}</p>}
+        {job.activity && <ActivityDetails job={job} action={action} busy={busy} editor={editor}/>}
         {!!blockers.length && <ul className="job-card__notes blocker-tree">
           {blockers.map(note=><Blocker key={note.id} note={note} job={job}
             attempts={attempts.filter(w=>w.blockerId===note.id)} action={action} busy={busy}/>)}
@@ -125,8 +148,8 @@ export default function JobCard({ job, action, busy, onDragStart, onDragEnd, che
           <div className="job-card__note-head"><span className={`job-card__note-kind job-card__note-kind--${note.kind}`}>#{note.id} · {noteLabels[note.kind] || note.kind}</span>{note.createdAt && <time>{dateText(note.createdAt)}</time>}</div>
           <p>{note.text}</p>{note.blockerId && <small>Blocker · {note.blockerId}</small>}
         </li>)}</ul> : !notes.length && <p className="job-card__empty">No notes yet.</p>}
-        {canArchive && <JobControls job={job} busy={busy} action={action}/>}
+        {canArchive && <JobControls job={job} busy={busy} action={action} openMove={openMove}/>}
       </section>}
-    </article>
+    </JobArticle>
   );
 }

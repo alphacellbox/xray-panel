@@ -1,0 +1,46 @@
+.project-folder-name {
+  max-width: min(34ch, 100%);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.project-folders { font-size: 14px; overflow-wrap: anywhere; }
+.project-folders p { margin: 12px 0; line-height: 1.5; }
+.folder-name { display: grid; gap: 6px; font-weight: 600; margin-top: 14px; }
+.folder-list {
+  max-height: min(340px, 41dvh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 10px;
+  border: 1px solid #2d405c;
+  background: #101b2c;
+}
+.folder-row, .folder-member {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+}
+.folder-list > * + * { border-top: 1px solid #2d405c; }
+.folder-row > div { flex: 1; min-width: 0; }
+.folder-row small, .folder-member [id] { display: block; margin-top: 3px; }
+.folder-row button.ghost { padding: 6px 9px; font-size: 13px; }
+.folder-member { cursor: pointer; gap: 12px; }
+.folder-member:is(:hover,:focus-within) { background: #223859; }
+.folder-member:has(:checked) { background: #193151; }
+.project-folders .folder-member input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  flex: none;
+  accent-color: #85bdff;
+  cursor: pointer;
+}
+@media (max-width: 450px) {
+  .folder-row { flex-wrap: wrap; }
+  .folder-row > div { flex-basis: 100%; }
+  .project-folders .actions { margin-top: 12px; }
+}
+@media (pointer: coarse) {
+  .project-folders button { min-height: 40px; }
+}

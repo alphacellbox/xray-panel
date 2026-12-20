@@ -9,10 +9,14 @@ for i,(outcome,text) in enumerate(zip(['failed','partial','successful'],['Restar
     notes.append(dict(id=str(i),kind='workaround',blockerId='1',outcome=outcome,text=text))
 job=dict(id=14,title='Sync database',status='blocked',notes=notes,plan='Check the connection.',selected=False)
 board=dict(version=0,revision=1,projectId=1,projects=[dict(id=1,name='Demo')],jobs=[job],ideas=[],pending=[])
+alerts=[]
 def intercept(route):
     url=route.request.url.split('?')[0]
     if url.endswith('/api/board'):
         return route.fulfill(json=board)
+    if url.endswith('/api/alerts'):
+        after=int(route.request.url.split('after=')[1])
+        return route.fulfill(json=[event for event in alerts if event['id']>after])
     if url.endswith('/api/selection'):
         job['selected']=14 in route.request.post_data_json['ids']
         board['version']+=1
@@ -42,6 +46,7 @@ with sync_playwright() as pw:
       return start.apply(this,arguments)
     }""")
     page.goto('http://localhost:5173/',wait_until='domcontentloaded')
+    page.locator('article .job-card__expand').click()
     expect(page.locator('.attempt')).to_have_count(3)
     expect(page.locator('.attempt-text')).to_have_text(['W-02 — Restart database · Failed','W-03 — Temporary database · Partial','W-04 — Correct configuration · Successful'])
     expect(page.locator('.ocean-notice')).to_have_count(0)
@@ -103,4 +108,21 @@ with sync_playwright() as pw:
     assert page.evaluate('window.samples.length')==3
     print('Approval chime, muted startup, deferred unlock and batching passed')
     print('Tree, animation, reduced motion, dismissal, timeout, mute and audio passed',samples)
+    # An owner transfer should produce a single destination alert, not a second removal alert.
+    board.update(alertCursor=0,pending=[],projects=[*board['projects'],dict(id=2,name='QA')])
+    page.reload(wait_until='domcontentloaded')
+    expect(page.locator('article h3')).to_have_text(job['title'])
+    expect(page.locator('.ocean-notice')).to_have_count(0)
+    alerts.append(dict(id=1,operation='move_job',projectId=2,projectName='QA',jobId=job['id'],
+                       title=job['title'],createdAt='2026-12-17T08:01:00Z'))
+    board.update(jobs=[],revision=board['revision']+1,alertCursor=1)
+    expect(page.locator('article')).to_have_count(0)
+    expect(page.locator('.ocean-copy small')).to_have_text('QA (#2)')
+    expect(page.locator('.ocean-copy strong')).to_have_text('Job moved to this project')
+    expect(page.locator('.ocean-copy span')).to_have_text('Job #14 · Sync database')
+    page.get_by_role('button',name='Alerts · 1',exact=True).click()
+    expect(page.locator('.alert-settings .entry')).to_have_count(1)
+    expect(page.locator('.alert-settings .entry')).to_contain_text('Job moved to this project')
+    expect(page.locator('.project-picker select')).to_have_value('1')
+    print('Single transfer notice and activity entry name the receiving project; owner remains on source')
     w.close()

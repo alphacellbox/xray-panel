@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { changes, quietGate, softTone, approvalChime } from './notices'
+import { changes, quietGate, softTone, approvalChime, projectAlert, desktopAlert } from './notices'
+import { request } from './panel'
 
 let context, current
 const buffers=new Map()
@@ -39,6 +40,12 @@ const priority=['quiet','info','idea','good','waiting','danger']
 export function useNotices(board,offline,error) {
   const [notice,setNotice]=useState(null)
   const [sound,setSound]=useState(()=>localStorage.getItem('xray-sound')!=='0')
+  const [volume,setVolume]=useState(()=>Number(localStorage.getItem('xray-volume')??100))
+  const [mode,setMode]=useState(()=>localStorage.getItem('xray-tones')||'both')
+  const [desktop,setDesktop]=useState(()=>localStorage.getItem('xray-desktop')==='1' && window.Notification?.permission==='granted')
+  const [recent,setRecent]=useState([])
+  const [feedError,setFeedError]=useState(false)
+  const cursor=useRef(null)
   const [canPlay]=useState(()=>quietGate())
   const prior=useRef({})
   const queued=useRef([])
@@ -61,12 +68,12 @@ export function useNotices(board,offline,error) {
       soundTimer.current=setTimeout(flushApproval,Math.ceil(remaining))
       return
     }
-    if(play(1,true)){
+    if(play(volume/100,true)){
       queued.current=[]
       lastSound.current=now
       canPlay(now)
     }
-  },[canPlay])
+  },[canPlay,volume])
   useEffect(()=>{
     if(!sound) return
     function activate(e){
@@ -91,10 +98,10 @@ export function useNotices(board,offline,error) {
     const top=approvals[0] || events.reduce((a,b)=>priority.indexOf(a.tone)>priority.indexOf(b.tone)?a:b)
     if(top.approvalId && document.hidden)hidden.current=true
     if(enabled.current && !visualOnly){
-      if(approvals.length){
+      if(approvals.length && mode!=='updates'){
         queued.current=approvals.map(e=>e.approvalId)
         flush()
-      } else if(!queued.current.length && canPlay(now) && play(top.tone==='quiet' ? .4 : 1)){
+      } else if(mode!=='approvals' && events.length>approvals.length && !queued.current.length && canPlay(now) && play((top.tone==='quiet' ? .4 : 1)*volume/100)){
         lastSound.current=now
       }
     }
@@ -110,19 +117,45 @@ export function useNotices(board,offline,error) {
       setNotice(old=>old && {...old,leaving:true})
       timer.current=setTimeout(dismiss,260)
     },duration)
-  },[canPlay,dismiss,flush])
+  },[canPlay,dismiss,flush,mode,volume])
   useEffect(()=>{
     const previous=prior.current
     prior.current={board,offline,error}
     queued.current=queued.current.filter(id=>board?.pending.some(p=>p.id===id))
     if(!board?.pending.length)hidden.current=false
-    const events=changes(previous.board,board)
+    const events=board?.alertCursor==null || !previous.board ? changes(previous.board,board) : []
     if(offline && !previous.offline) events.push({title:'Panel offline',detail:'Retrying the connection…',tone:'danger'})
     if(!offline && previous.offline) events.push({title:'Back online',detail:'Panel connected',tone:'good'})
     if(error && error!==previous.error) events.push({title:'Change needs attention',detail:error,tone:'danger'})
     if(!events.length) return
     announce(events)
   },[board,offline,error,announce])
+  const head=board?.alertCursor
+  useEffect(()=>{
+    if(head==null)return
+    // Start at the first consistent board snapshot. Subsequent reads use the last delivered ID.
+    cursor.current??=head
+    let cancelled=false,retry
+    async function drain(){
+      try {
+        while(!cancelled && cursor.current<head){
+          const rows=await request('/alerts?after='+cursor.current)
+          if(cancelled)return
+          if(!rows?.length || rows.at(-1).id<=cursor.current)throw Error('Invalid alert page')
+          const events=rows.map(projectAlert)
+          cursor.current=rows.at(-1).id
+          setRecent(old=>[...events.slice().reverse(),...old].slice(0,100))
+          if(desktop)events.forEach(event=>desktopAlert(event))
+          announce(events)
+        }
+        if(!cancelled)setFeedError(false)
+      } catch {
+        if(!cancelled){setFeedError(true);retry=setTimeout(drain,3000)}
+      }
+    }
+    drain()
+    return ()=>{cancelled=true;clearTimeout(retry)}
+  },[head,announce,desktop])
   useEffect(()=>{
     function showWaiting(){
       if(document.hidden || !hidden.current)return
@@ -143,9 +176,19 @@ export function useNotices(board,offline,error) {
       unlock()
       lastSound.current=performance.now()
       canPlay(lastSound.current)
-      play(1,!!board?.pending.length)
+      play(volume/100,mode==='approvals'||(mode==='both' && !!board?.pending.length))
     }else stopSound()
-    announce([{title:next?'Ocean sound on':'Sound muted',detail:next?'Approvals chime · Other updates use a soft wave':'Visual notifications stay on',tone:'quiet'}])
+    announce([{title:next?'Sound on':'Sound muted',detail:'Visual notifications stay on',tone:'quiet'}],true)
   }
-  return {notice,dismiss,sound,toggleSound,announce}
+  function configureVolume(value){setVolume(value);localStorage.setItem('xray-volume',String(value))}
+  function configureMode(value){queued.current=[];setMode(value);localStorage.setItem('xray-tones',value)}
+  async function toggleDesktop(){
+    let next=false
+    if(!desktop && window.Notification){
+      try {next=await Notification.requestPermission()==='granted'} catch { /* Show instructions below. */ }
+      if(!next)announce([{title:'Desktop alerts disabled',detail:'Allow notifications in browser site settings.',tone:'waiting'}],true)
+    }
+    localStorage.setItem('xray-desktop',next?'1':'0');setDesktop(next)
+  }
+  return {notice,dismiss,sound,toggleSound,announce,alerts:{recent,feedError,volume,configureVolume,mode,configureMode,desktop,toggleDesktop}}
 }

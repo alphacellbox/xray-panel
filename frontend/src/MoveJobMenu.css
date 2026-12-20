@@ -1,0 +1,57 @@
+.job-move {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  width: min(260px, 100vw - 16px);
+  max-height: min(390px, 100dvh - 16px);
+  padding: 5px;
+  border: 1px solid #3c5276;
+  border-radius: 12px;
+  background: #101b2c;
+  box-shadow: 0 14px 36px #000a;
+  color: #e1ebfa;
+  font-size: 14px;
+}
+.job-move-title, .job-move > small { padding: 6px 10px 9px; }
+.job-move-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid #2d405c;
+  font-weight: 600;
+}
+.job-move-title span, .job-move small { color: #a9bddb; font-size: 12px; }
+.job-move .job-move-notice { color: #ffd393; }
+.job-move-list { overflow-y: auto; overscroll-behavior: contain; }
+.job-move-folder {
+  padding: 9px 10px 4px;
+  color: #9dc2f6;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.job-move-list [role=group] + [role=group] { border-top: 1px solid #2d405c; }
+.job-move button {
+  display: grid;
+  grid-template-columns: 16px 1fr auto;
+  gap: 9px;
+  align-items: center;
+  width: 100%;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.job-move button svg { color: #8bbcff; }
+.job-move button:is(:hover,:focus-visible) { background: #223859; }
+.job-move button:focus-visible { outline: 1px solid #8bbcff; outline-offset: -1px; }
+@media (pointer: coarse) {
+  .job-move button, .job-controls .move-job { min-height: 44px; }
+}

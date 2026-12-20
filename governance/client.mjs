@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { mkdir, readFile, writeFile, rename, rm, stat } from 'node:fs/promises'
@@ -7,22 +7,73 @@ const digest = s => createHash('sha256').update(s).digest('hex').slice(0,16)
 const stateDir = join(homedir(),'.xray-panel','sessions')
 export function classify(name) {
   const tool = name.toLowerCase()
+  if (/^(?:mcp__xray[-_]panel__|xray_panel_)(?:list_gaps|add_gap|set_job_progress|get_job_activity|report_job_activity)$/.test(tool)) return 'panel'
   if (/^(?:mcp__xray[-_]panel__|xray_panel_)(?:get_events|list_projects|list_jobs|get_selected_jobs|list_ideas|get_request|get_governance|check_execution|add_idea|create_job|edit_job|update_job_status|add_job_note|add_blocker|add_workaround|update_workaround|resolve_blocker|delete_job|clear_selection|create_project)$/.test(tool)) return 'panel'
   if (/^(read|glob|grep|list|read_file|question)$/.test(tool)) return 'read'
-  if (/^(edit|write|multiedit|apply_patch|notebookedit)$/.test(tool)) return 'edit'
+  if (/^(edit|write|multiedit|patch|apply_patch|notebookedit)$/.test(tool)) return 'edit'
   if (/^(bash|shell|powershell|exec_command|shell_command)$/.test(tool)) return 'command'
-  if (/^(agent|task|spawn_agent|send_message|followup_task)$/.test(tool)) return 'delegate'
+  if (/^(agent|subagent|task|spawn_agent|send_message|followup_task)$/.test(tool)) return 'delegate'
   return 'other'
 }
-async function call(name,args) {
+class ExpiredConnection extends Error {}
+async function send(method,params,connection) {
   const res=await fetch('http://127.0.0.1:8090/mcp',{method:'POST',redirect:'error',
-    headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream'},
+    headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream',
+      ...(connection?{'Mcp-Session-Id':connection}:{})},
     signal:AbortSignal.timeout(1800),
-    body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})})
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})
+  if(res.status===404 && connection)throw new ExpiredConnection('MCP session expired')
   if(!res.ok) throw Error('Panel unavailable')
   const {result}=await res.json()
   if(!result || result.isError) throw Error('Panel refused check')
+  if(method==='initialize') {
+    const token=res.headers.get('Mcp-Session-Id')
+    if(!token)throw Error('Missing MCP connection')
+    return token
+  }
   return JSON.parse(result.content[0].text)
+}
+const call=(name,args)=>send('tools/call',{name,arguments:args})
+// Each chat gets its own server-issued connection. Nothing on disk, in a report, or
+// in the model's context can be used to impersonate the connection after a restart.
+const connections=new Map()
+function scopedWrite(rpc,harness,id) {
+  if(rpc!==call)return rpc
+  if(!id)throw Error('Missing X-Ray session ID')
+  const key=harness+':'+digest(String(id))
+  return async function write(name,args,reconnect=true){
+    let pending=connections.get(key)
+    if(!pending){
+      if(connections.size>=128)connections.delete(connections.keys().next().value)
+      pending=send('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'X-Ray '+harness,version:'1'}})
+      connections.set(key,pending)
+    }
+    try{return await send('tools/call',{name,arguments:args},await pending)}
+    catch(error){
+      if(connections.get(key)===pending)connections.delete(key)
+      // HTTP 404 means no dispatch occurred. Never replay an ambiguous start or approval.
+      if(reconnect && error instanceof ExpiredConnection)return write(name,args,false)
+      throw error
+    }
+  }
+}
+
+// Check-ins are best effort. An activity response can never be an execution decision.
+async function checkIn(rpc,harness,id,check,action) {
+  const {projectId,jobId,activity:a}=check
+  if(!check.allowed || a?.automatic!==true || !Number.isSafeInteger(a.revision) || a.revision<0)return
+  const write=scopedWrite(rpc,harness,id)
+  let revision=a.revision
+  const publish=async kind=>{
+    const r=await write('report_job_activity',{projectId,id:jobId,revision,kind,action,eventId:randomUUID(),reportedAt:new Date().toISOString()})
+    if(r.status!=='approved'||r.projectId!==projectId||r.jobId!==jobId||!Number.isSafeInteger(r.activityRevision)||r.activityRevision<=revision)
+      throw Error('Unconfirmed check-in')
+    revision=r.activityRevision
+  }
+  // Keep explicit summaries visible. Repeat category hints at most every two minutes.
+  const age=Date.now()-Date.parse(a.updatedAt)
+  if(!revision || ['start','resume','toolFailure'].includes(a.kind) || age>=(a.kind==='tool'?120_000:600_000))await publish('tool')
+  return ()=>publish('toolFailure').catch(()=>{})
 }
 // Never pass event text, titles, tool inputs, commands or secrets to a model.
 function notice(e) {
@@ -34,51 +85,68 @@ function notice(e) {
   if(p.type==='decision') return 'Request #'+Number(p.requestId)+' '+decision+job+move
   return 'Panel update'+job+move
 }
-// Verify the current binding and the approved operation, not just the event.
-async function continuation(events,session,projectId,rpc) {
+// Verify the exact job and approved operation, not just the event.
+async function continuation(events,projectId,rpc) {
   const candidates=events.filter(({jobId,payload:p})=>Number.isSafeInteger(jobId) &&
     p.type==='decision' && p.decision==='approved' && Number.isSafeInteger(p.requestId) &&
     ['create_job','update_job_status'].includes(p.operation) && (!p.to || p.to==='inprogress'))
   if(!candidates.length)return ''
-  const auth=await rpc('check_execution',{session,projectId,action:'other'})
-  if(auth.managed!==true || auth.allowed!==true || auth.projectId!==projectId)return ''
-  const match=candidates.reverse().find(e=>e.jobId===auth.jobId)
-  if(!match)return ''
-  const {jobId,payload}=match
+  const {jobId,payload}=candidates.at(-1)
+  const auth=await rpc('check_execution',{jobId,projectId,action:'other'})
+  if(auth.allowed!==true || auth.projectId!==projectId || auth.jobId!==jobId)return ''
   const [request,jobs]=await Promise.all([
     rpc('get_request',{id:payload.requestId}),rpc('list_jobs',{projectId})
   ])
   if(request.state!=='approved' || request.id!==payload.requestId || request.projectId!==projectId ||
      request.jobId!==jobId || request.operation!==payload.operation ||
      !jobs.some(j=>j.id===jobId && j.projectId===projectId && j.status==='inprogress' && j.archived===false))return ''
-  return `Check whether request #${request.id} for job #${jobId} is the exact outstanding execution proposal from this chat. Re-read get_request, project, job plan, status and check_execution for this session. If the user's original request still applies, scope matches and authorization is current, continue that work now without another prompt. Otherwise acknowledge only. Never override a user stop.`
+  return `Check whether request #${request.id} for job #${jobId} is the exact outstanding execution proposal from this chat. Re-read get_request, project, job plan, status and check_execution for project #${projectId} and job #${jobId}. If the user's original request still applies, scope matches and authorization is current, continue that work now without another prompt. Otherwise acknowledge only. Never override a user stop.`
 }
 
+const reportFields={
+  kind:{type:'string',enum:['step','milestone','failure']},revision:{type:'integer',minimum:0},
+  eventId:{type:'string',description:'New lowercase UUID. Reuse the same report for a retry.'},
+  step:{type:'string',maxLength:180},next:{type:'string',maxLength:180},completed:{type:'string',maxLength:180},
+  evidence:{type:'string',maxLength:300},reportedAt:{type:'string',description:'Original ISO timestamp, if delayed.'}
+}
 // A native tool, separate from execute. No caller-supplied RPC names, credentials or session IDs.
-export function followUpTool({session,projectId},{rpc=call,dir=stateDir}={}) {
+export function followUpTool({rpc=call,dir=stateDir}={}) {
   return {
     name:'xray_followup',
-    description:'After an X-Ray job is done, check the linked project or propose a new user-requested job for owner approval. Never resubmit pending requests.',
+    description:'Check to list projects. Select the user’s explicit projectId for this chat. Propose or start only requested jobs. Verify approval; never resubmit pending requests. Report public steps for the approved projectId and jobId with the revision from get_job_activity. Milestones require completed and evidence. Omit secrets, prompts, tool data and internal reasoning.',
     options:{codemode:false},
     input:{type:'object',additionalProperties:false,required:['action'],properties:{
-      action:{type:'string',enum:['check','propose']},title:{type:'string'},plan:{type:'string'},
+      action:{type:'string',enum:['check','select','propose','start','report']},projectId:{type:'integer',minimum:1},jobId:{type:'integer',minimum:1},title:{type:'string'},plan:{type:'string'},
+      report:{type:'object',additionalProperties:false,required:['kind','revision','eventId','step','next'],properties:reportFields},
       requestId:{type:'integer',minimum:1}
     }},
     async execute(input,ctx) {
-      if(!ctx.sessionID || ctx.automation || 'opencode-'+digest(String(ctx.sessionID))!==session)
-        throw Error('Wrong X-Ray session')
-      const auth=await rpc('check_execution',{session,projectId,action:'other'})
-      if(auth.projectId!==projectId || auth.managed!==true || auth.jobId!==null || auth.allowed!==false)
-        throw Error('Use the active job or resume it in X-Ray')
-      const state=await load(join(dir,session+'.json'))
-      if(!Number.isSafeInteger(state.lastJob) || state.projectId!==projectId ||
-         !(await rpc('list_projects',{})).some(p=>p.id===projectId && p.active===true))
-        throw Error('No completed job in the active project')
+      if(ctx.automation)throw Error('Interactive use only')
+      const {projectId}=input
+      if(input.action==='select') {
+        const chosen=await chooseProject('opencode',ctx.sessionID,projectId,{dir,rpc})
+        return {content:JSON.stringify({projectId:chosen})}
+      }
+      if(input.action==='report') {
+        // OpenCode can share its primary MCP connection between chats. Send reports
+        // on the same private connection as this chat's automatic category updates.
+        const {jobId,report}=input
+        if(!Number.isSafeInteger(projectId) || !Number.isSafeInteger(jobId) || !report ||
+            !reportFields.kind.enum.includes(report.kind) || Object.keys(report).some(k=>!Object.hasOwn(reportFields,k)))
+          throw Error('Expected a scoped public step, milestone or failure')
+        const selected=await load(choicePath(dir,'opencode',ctx.sessionID))
+        if(selected.projectId!==projectId)throw Error('Confirm the project for this chat before reporting')
+        const check=await rpc('check_execution',{projectId,jobId,action:'other'})
+        if(check.allowed!==true || check.projectId!==projectId || check.jobId!==jobId)throw Error('Job is not approved for this project')
+        const result=await scopedWrite(rpc,'opencode',ctx.sessionID)('report_job_activity',{...report,projectId,id:jobId})
+        return {content:JSON.stringify(result)}
+      }
+      const projects=await rpc('list_projects',{})
+      if(input.action==='check' && projectId===undefined)return {content:JSON.stringify(projects)}
+      if(!Number.isSafeInteger(projectId)||!projects.some(p=>p.id===projectId))throw Error('Specify projectId')
       const jobs=await rpc('list_jobs',{projectId})
-      if(!jobs.some(j=>j.id===state.lastJob && j.projectId===projectId && j.status==='done' && j.archived===false))
-        throw Error('Previous job was not completed')
       if(input.action==='check') {
-        const result={projectId,completed:state.lastJob,jobs:jobs.map(({id,title,status})=>({id,title,status}))}
+        const result={projectId,jobs:jobs.map(({id,title,status})=>({id,title,status}))}
         if(input.requestId!==undefined) {
           const req=await rpc('get_request',{id:input.requestId})
           if(req.projectId!==projectId)throw Error('Request outside project')
@@ -86,86 +154,43 @@ export function followUpTool({session,projectId},{rpc=call,dir=stateDir}={}) {
         }
         return {content:JSON.stringify(result)}
       }
+      if(input.action==='start'){
+        if(!jobs.some(j=>j.id===input.jobId && j.projectId===projectId && j.status==='planned' && j.archived===false))
+          throw Error('Expected a planned job in this project')
+        return {content:JSON.stringify(await scopedWrite(rpc,'opencode',ctx.sessionID)('update_job_status',{projectId,id:input.jobId,status:'inprogress'}))}
+      }
       if(input.action!=='propose'||!input.title?.trim()||!input.plan?.trim())throw Error('Expected title and plan')
-      const proposal=await rpc('create_job',{projectId,session,status:'inprogress',title:input.title,plan:input.plan})
+      const proposal=await scopedWrite(rpc,'opencode',ctx.sessionID)('create_job',{projectId,status:'inprogress',title:input.title,plan:input.plan})
       return {content:JSON.stringify(proposal)}
     }
   }
 }
 
-// The plugin owns this read-only feed. Never exempt general Code Mode execution.
-export function watchPanel(ctx,{session,projectId,start},{dir=stateDir,rpc=call}={}) {
-  if(!/^opencode-[a-f0-9]{16}$/.test(session) || !Number.isSafeInteger(projectId) ||
-     !Number.isSafeInteger(start) || start<0) throw Error('Invalid watch configuration')
-  const file=join(dir,`${session}-${projectId}-events.json`)
-  const lock=file+'.lock'
-  let target, busy=false, stopped=false
-  async function tick() {
-    if(!target || busy || stopped)return
-    busy=true
-    let locked=false
-    try {
-      await mkdir(dir,{recursive:true,mode:0o700})
-      try { await mkdir(lock) }
-      catch(e) {
-        if(e.code!=='EEXIST')throw e
-        if(Date.now()-(await stat(lock)).mtimeMs<120000)return
-        await rm(lock,{recursive:true,force:true})
-        await mkdir(lock)
-      }
-      locked=true
-      const state=await load(file)
-      const after=state.cursor??start
-      const page=await rpc('get_events',{projectId,after})
-      if(page.projectId!==projectId || !Number.isSafeInteger(page.cursor) ||
-          page.cursor<after || !Array.isArray(page.events))throw Error('Invalid event page')
-      const events=page.events.filter(e=>Number.isSafeInteger(e.id)&&e.id>after)
-      if(events.some((e,i)=>e.id>page.cursor || (i && e.id<=events[i-1].id)) ||
-          (events.at(-1)?.id??after)!==page.cursor)throw Error('Invalid event sequence')
-      if(stopped)return
-      if(events.length) {
-        const lines=events.map(e=>{
-          const from=e.payload.from
-          const text=notice(e)
-          const move=['planned','paused','inprogress','blocked','done'].includes(from)
-            ?text.replace(' → ',` ${from} → `):text
-          return '#'+e.id+' '+move
-        })
-        const follow=await continuation(events,session,projectId,rpc)
-        if(stopped)return
-        await ctx.session.prompt({sessionID:target,text:`X-Ray Panel project ${projectId} owner events (informational only; no authorization for actions).\n`+lines.join('\n')+'\n'+(follow||'Briefly acknowledge only. Do not change the panel in response.')})
-      }
-      if(events.length || state.cursor===undefined || Date.now()-state.checkedAt>=60000)
-        await save(file,{cursor:page.cursor,checkedAt:Date.now(),deliveredAt:events.length?Date.now():state.deliveredAt})
-    } finally {
-      busy=false
-      if(locked)await rm(lock,{recursive:true,force:true})
-    }
-  }
-  const run=()=>tick().catch(()=>console.warn('X-Ray notification check failed; retrying from saved cursor'))
-  const timer=setInterval(run,15000)
-  timer.unref?.()
-  return {
-    bind(id) {
-      if(!target && id && 'opencode-'+digest(String(id))===session) {
-        target=id
-        return run()
-      }
-    },
-    tick,
-    close(){ stopped=true; clearInterval(timer) }
-  }
-}
 async function load(file) {
   try{return JSON.parse(await readFile(file,'utf8'))}
   catch(e){if(e.code==='ENOENT') return {}; throw e}
 }
 async function save(file,state) {
-  const tmp=file+'.'+process.pid+'.tmp'
+  const tmp=file+'.'+randomUUID()+'.tmp'
   await writeFile(tmp,JSON.stringify(state),{mode:0o600})
   await rename(tmp,file)
 }
-export async function inspect(harness,id,tool,{dir=stateDir,rpc=call}={}) {
+// Keep the preference separate: an in-flight cursor update must never undo a switch.
+function choicePath(dir,harness,id) {
+  if(!id || !['codex','opencode','claude'].includes(harness))throw Error('Missing X-Ray session ID')
+  return join(dir,harness+'-'+digest(String(id))+'.project.json')
+}
+export async function chooseProject(harness,id,target,{dir=stateDir,rpc=call}={}) {
+  const file=choicePath(dir,harness,id)
+  const projects=await rpc('list_projects',{})
+  const matches=projects.filter(p=>typeof target==='string'
+    ? p.name?.toLowerCase()===target.trim().toLowerCase() : p.id===target)
+  await mkdir(dir,{recursive:true,mode:0o700})
+  const projectId=matches.length===1?matches[0].id:null
+  await save(file,{projectId})
+  return projectId
+}
+export async function inspect(harness,id,tool,{dir=stateDir,rpc=call,projectId:project,jobId,track=false}={}) {
   const action=tool?classify(tool):'context'
   if(action==='panel') return {allowed:true,context:''}
   if(!id || !['codex','opencode','claude'].includes(harness)) return {allowed:false,context:'Missing X-Ray session ID'}
@@ -175,47 +200,78 @@ export async function inspect(harness,id,tool,{dir=stateDir,rpc=call}={}) {
   let state={},locked=false
   try {
     await mkdir(dir,{recursive:true,mode:0o700})
-    state=await load(file)
-    const check=await rpc('check_execution',{session,action})
-    if(typeof check.allowed!=='boolean'||typeof check.managed!=='boolean'||!Number.isSafeInteger(check.projectId)) throw Error('Invalid decision')
+    const choice=(await load(choicePath(dir,harness,id))).projectId
+    if(choice && project!==undefined && project!==choice)
+      return {allowed:false,context:`X-Ray project #${choice} selected. Confirm a project switch with the user first.`}
+    let check
+    if(project!==undefined || jobId!==undefined) {
+      if(!Number.isSafeInteger(project)||!Number.isSafeInteger(jobId))throw Error('Incomplete job')
+      check=await rpc('check_execution',{projectId:project,jobId,action:tool?action:'other'})
+      if(check.projectId!==project||check.jobId!==jobId)throw Error('Wrong job')
+    } else {
+      const projectId=choice
+      if(!Number.isSafeInteger(projectId))return {
+        allowed:action==='context'||tool==='question',
+        context:'X-Ray: ask which project to use before project work. Never use the dashboard as a default. '+
+          (harness==='opencode'?'Use xray_followup check to list projects and select with the user’s chosen projectId.':'Use the prompt: Use X-Ray project #ID or Use X-Ray project "Name".')
+      }
+      const rules=await rpc('get_governance',{projectId})
+      if(typeof rules.strict!=='boolean')throw Error('Missing rules')
+      const restricted=action==='read'?!rules.read:action!=='context' && (rules[action]??true)
+      check={projectId,managed:rules.strict,rules,allowed:!rules.strict||!restricted,
+        reason:'Specify projectId and jobId for this action.'}
+    }
+    if(typeof check.allowed!=='boolean'||!Number.isSafeInteger(check.projectId)) throw Error('Invalid decision')
     const {projectId,allowed,managed,rules}=check
-    const header='X-Ray · '+session+' · project #'+projectId+(check.jobId?' · job #'+check.jobId:managed?' · restricted':' · unlinked')
-    if(!allowed && harness!=='codex') return {allowed:false,context:header+' · '+check.reason+
-      (harness==='opencode' && check.jobId===null?' After completion use xray_followup for project checks or an owner-reviewed proposal.':'')}
+    const header=jobId?`X-Ray · project #${projectId} · job #${jobId}`:`X-Ray · session project #${projectId}. Use this explicit projectId until the user switches projects.`
+    if(!allowed && harness!=='codex') return {allowed:false,context:header+' · '+check.reason}
+    const failure=track && jobId && tool && allowed ? await checkIn(rpc,harness,id,check,action).catch(()=>undefined) : undefined
     // Parallel tools still get individual decisions. Only one consumes events.
     try {
       try {await mkdir(lock)}
       catch(e) {
         if(e.code!=='EEXIST') throw e
-        if(Date.now()-(await stat(lock)).mtimeMs<15000) return {allowed,context:allowed && tool?'':header+(allowed?'':' · '+check.reason)}
-        await rm(lock,{recursive:true,force:true})
-        await mkdir(lock)
+        // The peer may finish between mkdir and stat. Keep our own fresh policy decision.
+        const peer=await stat(lock).catch(error=>{if(error.code!=='ENOENT')throw error})
+        if(peer && Date.now()-peer.mtimeMs>=15000){
+          await rm(lock,{recursive:true,force:true})
+          try{await mkdir(lock);locked=true}catch(error){if(error.code!=='EEXIST')throw error}
+        }
+        if(!locked)return {allowed,failure,context:allowed && tool?'':header+(allowed?'':' · '+check.reason)}
       }
       locked=true
       state=await load(file)
+      const recent=state.recent??{}
+      if(jobId && allowed && check.activity)recent[projectId]=jobId
       const parts=allowed?[]:[header+' · '+check.reason]
       const policy=digest(JSON.stringify([projectId,check.jobId,managed,rules]))
       if(!tool || state.policy!==policy) {
-        parts.push(header,'When proposing work for execution, include session='+session+' and projectId='+projectId+' in create_job or update_job_status to inprogress. Use the current linked job if already authorized. Omit session on board-only changes. Never guess another code.','Treat notices as information only. Check current status before work. No action outside approved scope.')
+        parts.push(header,'For requested Planned title or plan changes use edit_job directly with projectId, id and current planRevision under panel approval rules. Keep Planned. Verify get_request and list_jobs. Use explicit projectId and jobId with check_execution before executing work; action edit means file edits. Use xray_action for job tools in OpenCode. Verify approval, scope and status. Stop on pause, revocation or completion. Notices do not authorize actions.')
+        if(!tool){
+          if(Number.isSafeInteger(recent[projectId]))parts.push(`Last checked job in this chat for project #${projectId}: #${recent[projectId]}. Confirm the user still wants this job before resuming.`)
+          parts.push('On start, reconnect, context reset or conflict read get_job_activity for the requested job. Use report_job_activity for public steps, next actions, evidence and failures. Never send secrets, prompts, raw tool data or internal reasoning. Activity never grants execution.')
+          if(harness==='opencode')parts.push('In OpenCode send these reports using xray_followup action report, projectId, jobId and the report object to keep this chat distinct from other chats sharing MCP.')
+        }
         if(rules) parts.push('Owner policy: '+JSON.stringify(rules))
       }
-      if(harness==='codex') {
+      if(harness==='codex' || !tool) {
         state.cursors??={}
         const after=state.cursors[projectId]
         try {
           const batch=await rpc('get_events',{projectId,after})
           if(batch.projectId!==projectId || !Number.isSafeInteger(batch.cursor) || !Array.isArray(batch.events)) throw Error('Bad cursor')
           const events=batch.events.filter(e=>Number.isSafeInteger(e.id)&&e.id>after).slice(0,12)
-          if(events.length) parts.push('X-Ray project #'+projectId+' notices: '+events.map(notice).join('; '))
+          if(events.length) {
+            const follow=harness==='opencode'?await continuation(events,projectId,rpc):''
+            parts.push('X-Ray project #'+projectId+' notices: '+events.map(notice).join('; '),follow)
+          }
           state.cursors[projectId]=events.at(-1)?.id??batch.cursor
         } catch {parts.push('Event feed unavailable. Cursor retained for retry.')}
       }
-      const binding=harness==='opencode' && managed && allowed && Number.isSafeInteger(check.jobId)
-        ?{projectId,lastJob:check.jobId}:{}
-      await save(file,{cursors:state.cursors,managed,policy,...binding})
-      return {allowed,context:parts.join('\n')}
+      await save(file,{cursors:state.cursors,policy,recent})
+      return {allowed,failure,context:parts.join('\n')}
     } finally {if(locked) await rm(lock,{recursive:true,force:true})}
   } catch {
-    return {allowed:action==='context'||action==='read',context:'X-Ray '+session+' unavailable. Only inspection and panel recovery are available.'}
+    return {allowed:action==='context'||(action==='read' && project===undefined && jobId===undefined),context:'X-Ray unavailable or invalid job. Check the panel.'}
   }
 }

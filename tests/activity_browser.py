@@ -1,0 +1,208 @@
+"""Only called by tests/browser.py against the disposable, random-port test panel."""
+from datetime import datetime, timezone, timedelta
+import uuid
+from playwright.sync_api import expect
+
+
+def check_activity(page, mcp, reconnect, intercept):
+    expect.set_options(timeout=10000)
+    url='http://localhost:5173/'
+    def approve():
+        page.locator('.pending summary').first.click()
+        page.get_by_role('button',name='Approve',exact=True).click()
+        expect(page.locator('.pending')).to_have_count(0)
+    def ago(minutes):
+        return (datetime.now(timezone.utc)-timedelta(minutes=minutes)).isoformat()
+    start=mcp('create_job',dict(title='Activity fixture',plan='Check the synthetic rows',status='inprogress'))
+    page.goto(url)
+    approve()
+    job=mcp('get_request',dict(id=start['requestId']))['jobId']
+    def view():
+        return mcp('get_job_activity',dict(id=job))
+    def report(kind,step,**extra):
+        return dict(id=job,kind=kind,step=step,next='Compare the totals',revision=view()['revision'],eventId=str(uuid.uuid4()),**extra)
+    def allowed():
+        return mcp('check_execution',dict(jobId=job,action='edit'))['allowed']
+    card=page.locator(f'article[data-job="{job}"]')
+    current=card.locator('.work-summary')
+    preview=card.locator('.job-card__heading p')
+    saved_plan=card.locator('.job-card__detail-text')
+    plans=card.locator('.work-plans')
+    def one_plan(text):
+        expect(preview).to_have_count(0)
+        expect(saved_plan).to_be_visible()
+        expect(saved_plan).to_have_text(text)
+        expect(card.get_by_text(text,exact=True)).to_have_count(1)
+        expect(plans.locator(':scope > div').last).to_contain_text('Current')
+        expect(plans.locator(':scope > div').last.locator('p')).to_have_count(0)
+    expect(current).to_contain_text('Started')
+    expect(preview).to_have_text('Check the synthetic rows')
+    expect(saved_plan).to_have_count(0)
+    assert allowed()
+    first=report('step','Reading synthetic data')
+    queued=mcp('report_job_activity',first)
+    assert queued['status']=='pending' and view()['current']['kind']=='start'
+    expect(page.locator('.pending')).to_contain_text('Report job activity')
+    approve()
+    expect(current).to_contain_text(first['step'])
+    expect(current).to_contain_text(first['next'])
+    assert current.locator('time').get_attribute('datetime')==view()['current']['updatedAt']
+    assert allowed()
+    print('Activity review, current step, timestamp and next action passed')
+
+    page.locator('button.access').click()
+    page.get_by_role('button',name='Custom',exact=True).click()
+    expect(page.get_by_label('Report job activity and tool categories')).not_to_be_checked()
+    page.get_by_role('button',name='Full',exact=True).click()
+    page.get_by_role('button',name='Save permissions').click()
+    expect(page.locator('button.access')).to_contain_text('Full')
+    other=mcp('create_job',dict(title='Other job',plan='Keep this unchanged'))['jobId']
+    keep=mcp('get_job_activity',dict(id=other))
+    change=report('milestone','Checking column totals',completed='Checked all rows',evidence='12 of 12 rows',reportedAt=ago(3))
+    receipt=mcp('report_job_activity',change)
+    expect(current).to_contain_text('Delayed report')
+    reconnect()
+    assert mcp('report_job_activity',change)['requestId']==receipt['requestId']
+    assert len(view()['events'])==3
+    card.locator('.job-card__expand').click()
+    plans.locator('summary').click()
+    initial=view()['plans'][0]
+    expect(plans.locator(':scope > div')).to_have_count(1)
+    expect(plans.locator('time')).to_have_attribute('datetime',initial['updatedAt'])
+    expect(plans).to_contain_text(initial['source'])
+    expect(card.get_by_text('Activity fixture',exact=True)).to_have_count(1)
+    one_plan('Check the synthetic rows')
+    plans.locator('summary').click()
+    print('One preview when closed, one full plan with history open, original date and source retained')
+    history=card.locator('.work-events')
+    history.locator('summary').click()
+    expect(history.get_by_text('12 of 12 rows',exact=False)).to_be_visible()
+    expect(history).to_contain_text('Checked all rows')
+    assert history.locator(':scope > div').count()==3
+    failure=report('failure','Total mismatch',reportedAt=ago(12),evidence='One extra value')
+    mcp('report_job_activity',failure)
+    expect(current).to_contain_text('Stale')
+    expect(current).to_contain_text('Failed')
+    expect(history.get_by_text('One extra value',exact=False)).to_be_visible()
+    expect(history).to_contain_text('12 of 12 rows')
+    assert view()['events'][0]['source']!=view()['events'][1]['source']
+    print('Activity evidence, automatic refresh, reconnect, repeat, delay and stale markers passed')
+
+    def outage(route):
+        route.fulfill(status=503,body='Synthetic outage')
+    page.route('**/api/board*',outage,times=1)
+    expect(current).to_contain_text('Offline')
+    expect(current).to_contain_text('Stale')
+    expect(card.get_by_role('button',name='Edit plan')).to_be_enabled()
+    mcp('add_gap',dict(id=job,text='A skipped row',importance='low',reason='other',evidence='fixture'))
+    mcp('add_blocker',dict(id=job,text='Missing row'))
+    expect(card.locator('.job-progress summary')).to_contain_text('1 open gap')
+    expect(current).to_contain_text('Blocker opened')
+    expect(card).to_contain_text('Missing row')
+    mcp('update_job_status',dict(id=job,status='blocked'))
+    expect(current).to_contain_text('Resolve the open blockers')
+    assert not allowed()
+    mcp('resolve_blocker',dict(id=job,blockerId=view()['blockers'][0]['id'],resolution='Row restored'))
+    expect(current).to_contain_text('Execution approval required')
+    assert not allowed()
+    def resume():
+        assert mcp('update_job_status',dict(id=job,status='inprogress'))['status']=='pending'
+        approve()
+        expect(current).to_contain_text('Resumed')
+        assert allowed()
+    resume()
+    mcp('update_job_status',dict(id=job,status='paused'))
+    expect(current).to_contain_text('On pause')
+    assert not allowed()
+    resume()
+    print('Activity offline recovery, gap and blocker, pause and explicit resume passed')
+
+    def editor(tab):
+        row=tab.locator(f'article[data-job="{job}"]')
+        if row.locator('.job-card__expand').get_attribute('aria-expanded')=='false':row.locator('.job-card__expand').click()
+        row.get_by_role('button',name='Edit plan',exact=True).click()
+        return row.locator('.work-editor')
+    draft=editor(page)
+    expect(draft.locator('textarea')).to_have_value('Check the synthetic rows')
+    expect(saved_plan).to_have_count(0)
+    expect(preview).to_have_count(0)
+    draft.locator('textarea').fill('Draft in the first tab')
+    card.locator('.job-card__expand').click()
+    expect(card.locator('.job-card__expand')).to_contain_text('Plan draft')
+    expect(preview).to_have_text('Check the synthetic rows')
+    card.locator('.job-card__expand').click()
+    expect(draft.locator('textarea')).to_have_value('Draft in the first tab')
+    mcp('update_job_status',dict(id=job,status='paused'))
+    expect(current).to_contain_text('On pause')
+    expect(draft.locator('textarea')).to_have_value('Draft in the first tab')
+    resume()
+    expect(draft.locator('textarea')).to_have_value('Draft in the first tab')
+    expect(draft).to_contain_text('revokes execution approval')
+    peer=page.context.new_page()
+    peer.route('**/*',intercept)
+    peer.goto(url)
+    saved=editor(peer)
+    saved.locator('textarea').fill('Check only the first two rows')
+    saved.get_by_role('button',name='Save plan').click()
+    expect(saved).to_have_count(0)
+    peer.close()
+    expect(draft).to_contain_text('The saved plan changed')
+    expect(saved_plan).to_have_text('Check only the first two rows')
+    expect(draft.locator('textarea')).to_have_value('Draft in the first tab')
+    expect(draft.get_by_role('button',name='Save plan')).to_be_disabled()
+    draft.locator('textarea').fill('Check only the first two rows')
+    expect(draft).to_contain_text('Your draft already matches it')
+    expect(saved_plan).to_have_count(0)
+    draft.locator('textarea').fill('Draft in the first tab')
+    expect(saved_plan).to_be_visible()
+    expect(current).to_contain_text('Execution approval required')
+    assert not allowed()
+    draft.get_by_role('button',name='Cancel').click()
+    assert view()['plan']=='Check only the first two rows'
+    plans.locator('summary').click()
+    expect(plans.locator(':scope > div')).to_have_count(2)
+    expect(plans).to_contain_text('Original plan')
+    expect(plans).to_contain_text('Check the synthetic rows')
+    expect(plans).to_contain_text('Owner')
+    one_plan('Check only the first two rows')
+    # A title-only revision keeps the old title but must not print the plan twice.
+    renamed=mcp('edit_job',dict(id=job,title='Renamed fixture',planRevision=view()['planRevision']))
+    assert renamed['status']=='approved'
+    expect(plans.locator(':scope > div')).to_have_count(3)
+    expect(plans.locator(':scope > div').nth(1)).to_contain_text('Activity fixture')
+    expect(plans).to_contain_text('Same text as the current plan')
+    expect(plans.get_by_text('Check the synthetic rows',exact=True)).to_be_visible()
+    assert not allowed()
+    for width in [320,360,1024,1440]:
+        page.set_viewport_size(dict(width=width,height=900))
+        one_plan('Check only the first two rows')
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
+        assert card.locator('.work-details').evaluate('el=>el.scrollWidth<=el.clientWidth+1'),width
+        assert card.get_by_role('button',name='Edit plan').bounding_box()['height']<=32
+    print('Activity two-tab correction, draft preservation, title-only change, single plan and four compact layouts passed')
+    resume()
+    mcp('update_job_status',dict(id=job,status='done',gaps=[view()['gaps'][0]['id']],verify='Two rows passed',discoveries='None'))
+    expect(current).to_contain_text('Completed')
+    page.reload()
+    expect(current).to_contain_text('Completed')
+    card.locator('.job-card__expand').click()
+    history.locator('summary').click()
+    expect(history).to_contain_text('Two rows passed')
+    expect(history).to_contain_text('Checked all rows')
+    assert not allowed() and mcp('get_job_activity',dict(id=other))==keep
+    print('Activity Done, reload, evidence and untouched second job passed')
+    card.get_by_role('button',name='Archive',exact=True).click()
+    expect(page.locator('button.archived b')).to_have_text('1')
+    page.locator('button.archived').click()
+    expect(current).to_contain_text('Archived')
+    card.get_by_text('Plan and activity',exact=True).click()
+    plans.locator('summary').click()
+    one_plan('Check only the first two rows')
+    expect(plans.get_by_text('Check the synthetic rows',exact=True)).to_be_visible()
+    history.locator('summary').click()
+    expect(history.get_by_text('Two rows passed',exact=False)).to_be_visible()
+    expect(card.get_by_role('button',name='Edit plan')).to_have_count(0)
+    card.get_by_role('button',name='Restore to',exact=False).click()
+    expect(current).to_contain_text('Restored')
+    assert not allowed() and mcp('get_job_activity',dict(id=other))==keep
+    print('Read-only archive history, one current plan and restore without an execution grant passed')

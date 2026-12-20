@@ -1,11 +1,17 @@
-import { inspect } from './client.mjs'
+import { chooseProject, inspect } from './client.mjs'
 import { pathToFileURL } from 'node:url'
 
 export async function handle(harness,input,options) {
   const event=input.hook_event_name
   if(!['UserPromptSubmit','PreToolUse','SessionStart'].includes(event)) return {}
   const pre=event==='PreToolUse'
-  const {context,allowed}=await inspect(harness,input.session_id,pre?(input.tool_name||'unknown'):null,options)
+  if(event==='UserPromptSubmit') {
+    const match=input.prompt?.trim().match(/^(?:use|switch to) x-?ray project\s+(?:#(\d+)|"([^"]+)"|(.+?))(?: for this session)?[.!]?$/i)
+    if(match)await chooseProject(harness,input.session_id,match[1]?Number(match[1]):match[2]??match[3],options)
+  }
+  const {context,allowed}=await inspect(harness,input.session_id,pre?(input.tool_name||'unknown'):null,{
+    projectId:process.env.XRAY_PROJECT_ID?Number(process.env.XRAY_PROJECT_ID):undefined,
+    jobId:process.env.XRAY_JOB_ID?Number(process.env.XRAY_JOB_ID):undefined,track:pre,...options})
   if(pre && !allowed) return {hookSpecificOutput:{
     hookEventName:event, permissionDecision:'deny',permissionDecisionReason:context
   }}
