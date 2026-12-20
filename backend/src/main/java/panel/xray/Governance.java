@@ -12,12 +12,12 @@ import org.springframework.web.server.ResponseStatusException;
 @Service
 public class Governance {
     private final JdbcTemplate db;
-    private final SelectionService selection;
+    private final BoardState boardState;
     private final ObjectMapper mapper;
     private final JobRepository jobs;
     @org.springframework.beans.factory.annotation.Autowired private JobActivity activity;
-    Governance(JdbcTemplate db, SelectionService selection, ObjectMapper mapper, JobRepository jobs) {
-        this.db=db; this.selection=selection; this.mapper=mapper; this.jobs=jobs;
+    Governance(JdbcTemplate db, BoardState boardState, ObjectMapper mapper, JobRepository jobs) {
+        this.db=db; this.boardState=boardState; this.mapper=mapper; this.jobs=jobs;
     }
     private ObjectNode defaults() {
         return mapper.createObjectNode().put("strict",false).put("read",true)
@@ -41,7 +41,7 @@ public class Governance {
         return global.put("instructions",instructions);
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public ObjectNode policy(Long project) {return effective(selection.resolve(project));}
+    public ObjectNode policy(Long project) {return effective(boardState.resolve(project));}
 
     Map<String,Object> settings(long project) {
         return Map.of("global",defaults().setAll(rules(0)),"local",rules(project),
@@ -53,19 +53,19 @@ public class Governance {
 
     @Transactional
     public void save(JsonNode body) {
-        selection.lock();
+        boardState.lock();
         long project=PanelService.number(body,"projectId");
-        conflict(project!=selection.active());
+        conflict(project!=boardState.active());
         if(!body.path("version").isIntegralNumber() || !body.path("version").canConvertToLong())
             throw new IllegalArgumentException();
         long version=body.path("version").asLong();
         if(body.has("revokeJob")) {
-            conflict(version!=selection.revision());
+            conflict(version!=boardState.revision());
             long id=PanelService.number(body,"revokeJob");
             conflict(!active(project,id));
             revoke(id);
             activity.state(project,id,"Panel",null,"revoke","Execution approval revoked","Wait for a new approval");
-            selection.alert(project,id,null,"revoke",null);
+            boardState.alert(project,id,null,"revoke",null);
             db.update("update panel_requests set state='rejected',resolved_at=now() where job_id=? and state='pending' and operation='update_job_status' and args::jsonb->>'status'='inprogress'",id);
         } else {
             long scope=switch(body.path("scope").asText()) {
@@ -84,9 +84,9 @@ public class Governance {
                 insert into panel_governance(scope,rules,revision) values(?,?,1)
                 on conflict(scope) do update set rules=excluded.rules, revision=panel_governance.revision+1
                 """,scope,values.toString());
-            selection.alert(project,null,null,scope==0?"global_policy":"policy",null);
+            boardState.alert(project,null,null,scope==0?"global_policy":"policy",null);
         }
-        selection.bump();
+        boardState.bump();
     }
     boolean active(long project,long job) {
         return db.queryForObject("""

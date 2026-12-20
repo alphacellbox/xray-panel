@@ -1,7 +1,7 @@
 CREATE TABLE IF NOT EXISTS panel_state (
- id integer PRIMARY KEY, revision bigint NOT NULL, selection_version bigint NOT NULL
+ id integer PRIMARY KEY, revision bigint NOT NULL
 );
-INSERT INTO panel_state VALUES (1,0,0) ON CONFLICT DO NOTHING;
+INSERT INTO panel_state(id,revision) SELECT 1,0 WHERE NOT EXISTS (SELECT 1 FROM panel_state WHERE id=1) ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS panel_requests (
  id bigserial PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now(),
  actor text NOT NULL, operation text NOT NULL, args text NOT NULL, base bigint NOT NULL,
@@ -9,13 +9,12 @@ CREATE TABLE IF NOT EXISTS panel_requests (
 );
 CREATE TABLE IF NOT EXISTS panel_history (
  id bigserial PRIMARY KEY, created_at timestamptz NOT NULL DEFAULT now(), actor text NOT NULL,
- operation text NOT NULL, job_id bigint, request_id bigint, selection_version bigint NOT NULL, before_data text, after_data text
+ operation text NOT NULL, job_id bigint, request_id bigint, before_data text, after_data text
 );
 CREATE INDEX IF NOT EXISTS panel_job_changes ON panel_history(job_id,id DESC);
 CREATE INDEX IF NOT EXISTS panel_pending ON panel_requests(state,id);
 CREATE TABLE IF NOT EXISTS panel_projects (
- id bigserial PRIMARY KEY, name varchar(120) NOT NULL,
- selection_version bigint NOT NULL DEFAULT 0
+ id bigserial PRIMARY KEY, name varchar(120) NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS panel_project_names ON panel_projects(lower(name));
 -- A folder only groups projects. Jobs, permissions and approvals still use project IDs.
@@ -30,8 +29,8 @@ ALTER TABLE panel_projects ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 ALTER TABLE panel_projects ADD COLUMN IF NOT EXISTS permission_revision bigint NOT NULL DEFAULT 0;
 ALTER TABLE panel_projects ADD COLUMN IF NOT EXISTS ai_actions text NOT NULL DEFAULT '[]';
 ALTER TABLE panel_projects ADD COLUMN IF NOT EXISTS auto_mode boolean NOT NULL DEFAULT false;
-INSERT INTO panel_projects(name,selection_version)
- SELECT 'Default Project',selection_version FROM panel_state
+INSERT INTO panel_projects(name)
+ SELECT 'Default Project' FROM panel_state
  WHERE id=1 AND NOT EXISTS (SELECT 1 FROM panel_projects);
 ALTER TABLE panel_state ADD COLUMN IF NOT EXISTS active_project bigint NOT NULL DEFAULT 1 REFERENCES panel_projects(id);
 ALTER TABLE panel_requests ADD COLUMN IF NOT EXISTS project_id bigint NOT NULL DEFAULT 1 REFERENCES panel_projects(id);
@@ -75,7 +74,7 @@ CREATE TABLE IF NOT EXISTS panel_execution (
  job_id bigint PRIMARY KEY, project_id bigint NOT NULL REFERENCES panel_projects(id) ON DELETE CASCADE
 );
 
--- Public job updates are independent of execution grants, undo and selection versions.
+-- Public job updates are independent of execution grants and undo.
 -- Writers hold the panel_state lock. A committed id orders events even across restarts.
 CREATE TABLE IF NOT EXISTS panel_job_activity (
  id bigserial PRIMARY KEY, project_id bigint NOT NULL REFERENCES panel_projects(id) ON DELETE CASCADE,

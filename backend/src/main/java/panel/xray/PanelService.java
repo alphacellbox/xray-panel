@@ -12,27 +12,20 @@ import org.springframework.web.server.ResponseStatusException;
 
 @Service
 public class PanelService {
+    // Only for reading installations that kept earlier requests and audit records.
+    private static final String LEGACY_SELECTION="clear_selection";
     private static final List<String> ACTIONS=List.of("create_job","edit_job","update_job_status","delete_job",
         "add_job_note","add_blocker","add_workaround","update_workaround","resolve_blocker",
-        "clear_selection","add_idea","archive_idea","restore_idea","delete_idea","create_project","add_gap","set_job_progress",JobActivity.REPORT);
+        "add_idea","archive_idea","restore_idea","delete_idea","create_project","add_gap","set_job_progress",JobActivity.REPORT);
     @org.springframework.beans.factory.annotation.Autowired GapService gaps;
     @org.springframework.beans.factory.annotation.Autowired JobActivity activity;
     public boolean gapsEnabled(){return gaps.enabled;}
-    public List<JsonNode> listGaps(long project,JsonNode a){return gaps.list(selection.resolve(project),a);}
+    public List<JsonNode> listGaps(long project,JsonNode a){return gaps.list(boardState.resolve(project),a);}
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Object listJobs(long project,Job.Status status){
-        var all=jobs.findByProjectIdOrderByIdDesc(selection.resolve(project));
+        var all=jobs.findByProjectIdOrderByIdDesc(boardState.resolve(project));
         if(status!=null)all=all.stream().filter(j->j.getStatus()==status).toList();
         return withProgress(project,all);
-    }
-    @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
-    public Map<String,Object> selectedJobs(long project){
-        var snapshot=selection.snapshot(project);
-        var summaries=activity.summaries(project,null);
-        ArrayNode rows=json.valueToTree(snapshot.get("jobs"));
-        for(var row:rows)((ObjectNode)row).set("activity",summaries.get(row.path("id").longValue()));
-        snapshot.put("jobs",rows);
-        return snapshot;
     }
     private Object withProgress(long project,List<Job> all){
         var states=gaps.enabled?gaps.states(project):Map.<Long,ObjectNode>of();
@@ -49,8 +42,8 @@ public class PanelService {
     }
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public ObjectNode activity(long project,long id,Long before,boolean dashboard){
-        if(dashboard)conflict(project!=selection.active());
-        selection.resolve(project);
+        if(dashboard)conflict(project!=boardState.active());
+        boardState.resolve(project);
         Job job=existing(id);
         require(job.getProjectId()==project,"Job does not belong to this project");
         require(before==null || before>0,"Invalid activity cursor");
@@ -103,8 +96,8 @@ public class PanelService {
     }
     @Transactional
     public void permissions(long project,long revision,List<String> actions,Boolean auto) {
-        selection.lock();
-        conflict(project!=selection.active() || revision!=permissionRevision(project));
+        boardState.lock();
+        conflict(project!=boardState.active() || revision!=permissionRevision(project));
         var options=actionOptions();
         require(actions!=null && actions.stream().allMatch(a->a!=null && options.contains(a)),"Invalid actions");
         var allowed=options.stream().filter(actions::contains).toList();
@@ -112,17 +105,17 @@ public class PanelService {
         if(permissions(project).equals(allowed) && enabled==previous)return;
         db.update("update panel_projects set ai_actions=?,auto_mode=?,permission_revision=permission_revision+1 where id=?",json.valueToTree(allowed).toString(),enabled,project);
         emit(project,null,json.createObjectNode().put("type","permissions").put("autoMode",enabled).set("actions",json.valueToTree(allowed)));
-        selection.alert(project,null,null,"permissions",null);
-        selection.bump();
+        boardState.alert(project,null,null,"permissions",null);
+        boardState.bump();
     }
     @org.springframework.beans.factory.annotation.Autowired private Governance governance;
     private final JdbcTemplate db;
     private final ObjectMapper json;
     private final JobRepository jobs;
-    private final SelectionService selection;
+    private final BoardState boardState;
 
-    public PanelService(JdbcTemplate db,ObjectMapper json,JobRepository jobs,SelectionService selection) {
-        this.db=db; this.json=json; this.jobs=jobs; this.selection=selection;
+    public PanelService(JdbcTemplate db,ObjectMapper json,JobRepository jobs,BoardState boardState) {
+        this.db=db; this.json=json; this.jobs=jobs; this.boardState=boardState;
     }
 
     private JsonNode parse(Object data) {
@@ -199,7 +192,13 @@ public class PanelService {
 
     @Transactional
     public void repairBlockedJobs() {
-        selection.lock();
+        boardState.lock();
+        // Upgrades keep old audit rows intact. Older schemas required a value even for unrelated edits.
+        if(db.queryForObject("""
+                select exists(select 1 from information_schema.columns where table_schema=current_schema()
+                and table_name='panel_history' and column_name='selection_version' and column_default is null)
+                """,Boolean.class))
+            db.execute("alter table panel_history alter column selection_version set default 0");
         // One-time upgrade. Preserve only currently authorized work, never chat identifiers.
         if(Boolean.TRUE.equals(db.queryForObject(
                 "select to_regclass(current_schema() || '.panel_bindings') is not null",Boolean.class))) {
@@ -226,7 +225,7 @@ public class PanelService {
             log(job.getProjectId(),"Panel","reopen_blocked",job.getId(),null,before,json.valueToTree(job));
             changed=true;
         }
-        if(changed) selection.bump();
+        if(changed) boardState.bump();
     }
 
     private long last(long id) {
@@ -262,21 +261,21 @@ public class PanelService {
 
     @Transactional
     public void switchTo(Long from,Long id,String title) {
-        selection.lock();
-        conflict(from==null||from!=selection.active());
+        boardState.lock();
+        conflict(from==null||from!=boardState.active());
         require((id==null)!=(title==null),"Choose or create one project");
-        long target=id==null?createProject(title):selection.resolve(id);
-        if(id==null)selection.alert(target,null,null,"create_project",null);
+        long target=id==null?createProject(title):boardState.resolve(id);
+        if(id==null)boardState.alert(target,null,null,"create_project",null);
         db.update("update panel_state set active_project=?,revision=revision+1 where id=1",target);
     }
 
     // Bind the owner's gesture to the snapshot shown when the controls opened, including revision zero.
     private long lockBoard(JsonNode input) {
-        selection.lock();
+        boardState.lock();
         long project=number(input,"projectId");
         JsonNode revision=input.path("revision");
         require(revision.isIntegralNumber() && revision.canConvertToLong(),"Missing board revision");
-        conflict(selection.active()!=project || selection.revision()!=revision.longValue());
+        conflict(boardState.active()!=project || boardState.revision()!=revision.longValue());
         return project;
     }
 
@@ -298,7 +297,7 @@ public class PanelService {
                 var alternatives=db.queryForList("select id from panel_projects where id<>? and deleted_at is null order by lower(name),id limit 1",Long.class,project);
                 require(!alternatives.isEmpty(),"Keep at least one project");
                 conflict(db.update("""
-                    update panel_projects set deleted_at=now(),selection_version=selection_version+1,
+                    update panel_projects set deleted_at=now(),
                         permission_revision=permission_revision+1 where id=? and name=? and deleted_at is null
                     """,project,confirmed)!=1);
                 // Recovery restores the data, never a pending decision or an execution grant.
@@ -315,8 +314,8 @@ public class PanelService {
             }
             default -> throw new IllegalArgumentException("Unknown project action");
         }
-        selection.alert(target,null,null,action+"_project",null);
-        selection.bump();
+        boardState.alert(target,null,null,action+"_project",null);
+        boardState.bump();
     }
 
     // Keep the existing flat project list (including MCP) independent of dashboard grouping.
@@ -366,21 +365,21 @@ public class PanelService {
             db.update("update panel_projects set folder_id=null where folder_id=? and deleted_at is null and not (id=any(?))",folder,ids);
             conflict(db.update("update panel_projects set folder_id=? where deleted_at is null and id=any(?)",folder,ids)!=ids.length);
         }
-        selection.bump();
+        boardState.bump();
     }
 
     @Transactional
     public void addIdea(Long project,String value) {
-        selection.lock();
-        conflict(project==null||project!=selection.active());
+        boardState.lock();
+        conflict(project==null||project!=boardState.active());
         insertIdea(project,value,null);
     }
 
     private void insertIdea(long project,String value,Long request) {
         require(value!=null&&!value.isBlank()&&value.strip().length()<=500,"Enter an idea up to 500 characters");
         if(db.update("insert into panel_ideas(project_id,text) values(?,?) on conflict do nothing",project,value.strip())>0){
-            selection.alert(project,null,request,"add_idea",null);
-            selection.bump();
+            boardState.alert(project,null,request,"add_idea",null);
+            boardState.bump();
         }
         else require("active".equals(db.queryForObject("select state from panel_ideas where project_id=? and lower(text)=lower(?)",
             String.class,project,value.strip())),"Idea already exists. Check Archived or Deleted ideas.");
@@ -395,7 +394,7 @@ public class PanelService {
             select id,project_id as "projectId",text,created_at as "createdAt",state,
             (select max(h.id) from panel_history h where h.idea_id=i.id) as "historyId"
             from panel_ideas i where project_id=? and state=? order by id desc
-            """,selection.resolve(requested),state);
+            """,boardState.resolve(requested),state);
     }
 
     private long ideaVersion(long id) {
@@ -404,19 +403,19 @@ public class PanelService {
 
     @Transactional
     public void ownerIdea(long project,long id,long revision,String op,JsonNode fields) {
-        selection.lock();
-        conflict(project!=selection.active() || revision!=selection.revision());
+        boardState.lock();
+        conflict(project!=boardState.active() || revision!=boardState.revision());
         if(op.equals("purge_idea")) {
             require(fields.path("confirmText").isTextual(),"Confirm the idea text");
             conflict(db.update("delete from panel_ideas where project_id=? and id=? and state='deleted' and text=?",
                 project,id,fields.get("confirmText").asText())!=1);
             db.update("delete from panel_history where project_id=? and idea_id=?",project,id);
-            selection.alert(project,null,null,"purge_idea","Idea #"+id);
+            boardState.alert(project,null,null,"purge_idea","Idea #"+id);
             db.update("""
                 delete from panel_requests where project_id=? and
                 (args::jsonb->>'ideaId'=? or (operation='add_idea' and lower(args::jsonb->>'text')=lower(?) and state='approved'))
                 """,project,String.valueOf(id),fields.get("confirmText").asText());
-            selection.bump();
+            boardState.bump();
             return;
         }
         require(IDEA_TARGETS.containsKey(op),"Unknown idea action");
@@ -438,8 +437,8 @@ public class PanelService {
 
     @Transactional
     public void addBacklog(long project,JsonNode input) {
-        selection.lock();
-        conflict(project!=selection.active());
+        boardState.lock();
+        conflict(project!=boardState.active());
         ObjectNode args=json.createObjectNode().put("projectId",project).put("status","backlog")
             .put("title",text(input,"title")).put("plan",text(input,"plan"));
         var request=queue("create_job",args,"Panel");
@@ -448,9 +447,9 @@ public class PanelService {
 
     @Transactional
     public void gapAction(JsonNode input){
-        selection.lock();
+        boardState.lock();
         long project=number(input,"projectId");
-        conflict(!gaps.enabled || project!=selection.active() || selection.revision()!=number(input,"revision"));
+        conflict(!gaps.enabled || project!=boardState.active() || boardState.revision()!=number(input,"revision"));
         String op=text(input,"action");
         if(op.equals("weights"))gaps.configure(project,input);
         else {
@@ -484,26 +483,24 @@ public class PanelService {
                 gaps.decide(project,id,gap,decision,reason,linked);
             }
         }
-        selection.bump();
+        boardState.bump();
     }
 
     // Only the owner action below can transfer a job. Never enqueue a move or replay a start.
     private void moveJob(long project,long id,long target) {
         require(target!=project,"Choose another project");
-        selection.resolve(target);
+        boardState.resolve(target);
         Job job=existing(id);
         conflict(job.getProjectId()!=project);
-        boolean selected=job.isSelected();
         governance.revoke(id);
         db.update("""
             update panel_requests set state='rejected',resolved_at=now()
-            where state='pending' and project_id=? and (job_id=? or
-                (operation='clear_selection' and (args::jsonb->'ids') @> jsonb_build_array(?::bigint)))
-            """,project,id,id);
+            where state='pending' and project_id=? and job_id=?
+            """,project,id);
         job.moveTo(target);
         jobs.saveAndFlush(job);
         gaps.move(project,target,id);
-        if(selected)selection.touch(project); else selection.bump();
+        boardState.bump();
 
         // Both histories need a non-undoable boundary. Keep earlier snapshots in their own project.
         var before=moveSummary(job,project);
@@ -523,8 +520,8 @@ public class PanelService {
     // Owner gestures use the same validated mutation, snapshots and undo path as approvals.
     @Transactional
     public void ownerAction(long project,long id,long revision,String op,JsonNode fields) {
-        selection.lock();
-        conflict(project!=selection.active() || revision!=selection.revision());
+        boardState.lock();
+        conflict(project!=boardState.active() || revision!=boardState.revision());
         if(op.equals("move_job")) {
             moveJob(project,id,number(fields,"targetProjectId"));
             return;
@@ -541,7 +538,7 @@ public class PanelService {
                 db.update("delete from panel_requests where job_id=?",id);
                 jobs.delete(job);
                 jobs.flush();
-                selection.alert(project,id,null,"purge_job",null);
+                boardState.alert(project,id,null,"purge_job",null);
             } else {
                 boolean archive=op.equals("archive_job");
                 conflict(job.isArchived()==archive);
@@ -551,7 +548,7 @@ public class PanelService {
                 if(archive) jobs.saveAndFlush(job); else saveJob(job);
                 log(project,"Panel",op,id,null,before,json.valueToTree(job));
             }
-            selection.touch(project);
+            boardState.bump();
             return;
         }
         require(Set.of("update_job_status","resolve_blocker","update_workaround","edit_job").contains(op),"Unknown action");
@@ -576,8 +573,8 @@ public class PanelService {
     @Transactional
     public Map<String,Object> propose(String op,JsonNode args,String actor) {
         if(op.equals(JobActivity.REPORT)){
-            selection.lock();
-            long project=selection.resolve(number(args,"projectId")),job=number(args,"id");
+            boardState.lock();
+            long project=boardState.resolve(number(args,"projectId")),job=number(args,"id");
             require(existing(job).getProjectId()==project,"Job does not belong to this project");
             var report=activity.validate(args,actor);
             Long prior=activity.receipt(project,job,report);
@@ -611,7 +608,7 @@ public class PanelService {
         boolean blindEdit=op.equals("edit_job") && !args.has("planRevision");
         if(start ? !args.has("projectId") || !eligibleStart(project,op,args)
                 : blindEdit || !permissions(project).contains(permission)){
-            selection.alert(project,null,id,"pending",op);
+            boardState.alert(project,null,id,"pending",op);
             return proposal;
         }
         return approveAutomatically(id);
@@ -648,11 +645,11 @@ public class PanelService {
     }
 
     private Map<String,Object> queue(String op,JsonNode args,String actor) {
-        selection.lock();
-        long project=selection.resolve(args.has("projectId")?number(args,"projectId"):null);
+        boardState.lock();
+        long project=boardState.resolve(args.has("projectId")?number(args,"projectId"):null);
         ObjectNode a=json.createObjectNode();
         Long id=null;
-        if(!IDEA_TARGETS.containsKey(op) && !Set.of("create_job","clear_selection","create_project","add_idea").contains(op)) {
+        if(!IDEA_TARGETS.containsKey(op) && !Set.of("create_job","create_project","add_idea").contains(op)) {
             id=number(args,"id");
             require(existing(id).getProjectId()==project,"Job does not belong to this project");
             require(!existing(id).isArchived(),"Restore this job before changing it");
@@ -693,7 +690,6 @@ public class PanelService {
             }
             case "update_job_status" -> a.put("status",Job.Status.parse(text(args,"status")).apiName());
             case "delete_job" -> { }
-            case "clear_selection" -> a.set("ids",json.valueToTree(selection.ids(project)));
             case "resolve_blocker","update_workaround" -> {
                 boolean resolve=op.equals("resolve_blocker");
                 String key=resolve?"blockerId":"workaroundId";
@@ -739,12 +735,12 @@ public class PanelService {
             for(String field:List.of("verify","discoveries"))
                 if(args.path(field).isTextual()) a.put(field,args.get(field).asText());
         require(!args.has("session"),"Refresh MCP tools. Specify the project and job only.");
-        long base=id==null?selection.version(project):last(id);
+        long base=id==null?0:last(id);
         if(a.has("ideaId"))base=ideaVersion(a.get("ideaId").longValue());
         Long request=db.queryForObject("""
             insert into panel_requests(actor,operation,args,base,job_id,project_id,activity_key) values (?,?,?,?,?,?,?::uuid) returning id
             """,Long.class,actor,op,a.toString(),base,id,project,a.path("eventId").asText(null));
-        selection.bump();
+        boardState.bump();
         String projectName=db.queryForObject("select name from panel_projects where id=?",String.class,project);
         return Map.of("projectId",project,"projectName",projectName,"requestId",request,"status","pending","message",
             "Awaiting approval in X-Ray Panel. Nothing changed yet. Do not resubmit. Use get_request to verify.");
@@ -758,6 +754,7 @@ public class PanelService {
             from panel_requests r join panel_projects p on p.id=r.project_id where r.id=?
             """,id);
         require(!rows.isEmpty(),"Unknown request");
+        rows.getFirst().replace("operation",LEGACY_SELECTION,"retired");
         if(JobActivity.REPORT.equals(rows.getFirst().get("operation")) && "approved".equals(rows.getFirst().get("state")))
             rows.getFirst().put("activityRevision",db.queryForObject("select id from panel_job_activity where request_id=?",Long.class,id));
         return rows.getFirst();
@@ -766,8 +763,8 @@ public class PanelService {
     @Transactional
     public Map<String,Object> decide(long request,boolean approve,Long projectId) {
         // Older clients can only decide requests for the board they are viewing.
-        selection.lock();
-        long expected=projectId==null?selection.active():projectId;
+        boardState.lock();
+        long expected=projectId==null?boardState.active():projectId;
         conflict(!Boolean.TRUE.equals(db.queryForObject(
             "select exists(select 1 from panel_requests where id=? and project_id=? and state='pending')",
             Boolean.class,request,expected)));
@@ -775,7 +772,7 @@ public class PanelService {
     }
 
     private Map<String,Object> applyDecision(long request,boolean approve,String source) {
-        selection.lock();
+        boardState.lock();
         var rows=db.queryForList("""
             select r.* from panel_requests r join panel_projects p on r.project_id=p.id
             where r.id=? and r.state='pending' and p.deleted_at is null
@@ -784,16 +781,16 @@ public class PanelService {
         var row=rows.getFirst();
         Long id=(Long)row.get("job_id");
         long project=(Long)row.get("project_id");
-        if(source.equals("owner")) conflict(project!=selection.active());
+        if(source.equals("owner")) conflict(project!=boardState.active());
         String op=(String)row.get("operation");
         var a=parse(row.get("args"));
         ObjectNode event=json.createObjectNode().put("type","decision").put("requestId",request)
             .put("operation",op).put("decision",approve?"approved":"rejected");
-        if(source.equals("review"))selection.alert(project,id,request,approve?"approved":"rejected",op);
+        if(source.equals("review"))boardState.alert(project,id,request,approve?"approved":"rejected",op);
         if(approve) {
             if(startsWork(op,a) && source.equals("automatic")) conflict(!eligibleStart(project,op,a));
             if(!source.equals("owner") && "done".equals(a.path("status").asText()))checkReport(project,a);
-            conflict(op.equals("move_job")); // Legacy requests can only be declined.
+            conflict(op.equals("move_job") || op.equals(LEGACY_SELECTION)); // Legacy requests can only be declined.
             if(gaps.enabled && "done".equals(a.path("status").asText())){
                 gaps.report(project,id,a.path("gaps"));
                 if(id!=null)conflict(db.queryForObject("select exists(select 1 from panel_requests where project_id=? and job_id=? and operation='add_gap' and state='pending')",Boolean.class,project,id));
@@ -840,23 +837,23 @@ public class PanelService {
                 }
                 if(source.equals("review"))emit(project,id,event);
                 db.update("update panel_requests set state='approved',resolved_at=now() where id=?",request);
-                selection.bump();
+                boardState.bump();
                 return Map.of("jobId",id);
             }
             if(op.equals("add_idea")) {
                 insertIdea(project,a.get("text").asText(),request);
                 if(source.equals("review"))emit(project,null,event);
                 db.update("update panel_requests set state='approved',resolved_at=now() where id=?",request);
-                selection.bump();
+                boardState.bump();
                 return Map.of("ideaId",db.queryForObject("select id from panel_ideas where project_id=? and lower(text)=lower(?)",
                     Long.class,project,a.get("text").asText()));
             }
             if(op.equals("create_project")) {
                 long created=createProject(a.get("name").asText());
-                selection.alert(created,null,request,op,null);
+                boardState.alert(created,null,request,op,null);
                 if(source.equals("review"))emit(project,null,event);
                 db.update("update panel_requests set state='approved',created_project_id=?,resolved_at=now() where id=?",created,request);
-                selection.bump();
+                boardState.bump();
                 return Map.of("createdProjectId",created);
             }
             JsonNode before=id==null?null:json.valueToTree(existing(id));
@@ -869,17 +866,10 @@ public class PanelService {
                     target,project,idea,a.get("state").asText())!=1);
                 before=a;
                 after=((ObjectNode)a.deepCopy()).put("state",target);
-            } else if(op.equals("clear_selection")) {
-                conflict(base!=selection.version(project));
-                before=a.get("ids");
-                selection.clearApproved(project,base);
-                after=json.createArrayNode();
             } else if(op.equals("delete_job")) {
-                boolean wasSelected=existing(id).isSelected();
                 governance.revoke(id);
                 jobs.deleteById(id);
                 jobs.flush();
-                if(wasSelected)selection.touch(project);
             } else {
                 Job job=id==null?new Job(project):existing(id);
                 if(id!=null && (a.has("title")||a.has("plan"))) governance.revoke(id);
@@ -909,7 +899,7 @@ public class PanelService {
                     if(a.has("outcome"))note.set("outcome",a.get("outcome"));
                     if(a.has("blockerId"))note.set("blockerId",a.get("blockerId"));
                     job.setNotes(notes.toString());
-                    if(op.equals("add_job_note"))selection.alert(project,id,request,op,note.get("kind").asText());
+                    if(op.equals("add_job_note"))boardState.alert(project,id,request,op,note.get("kind").asText());
                 }
                 if(a.has("verify") || a.has("discoveries")) {
                     var notes=(ArrayNode)parse(job.getNotes());
@@ -943,7 +933,7 @@ public class PanelService {
         if(source.equals("review") || event.has("to"))emit(project,id,event);
         db.update("update panel_requests set state=?,resolved_at=now(),job_id=? where id=?",
             approve?"approved":"rejected",id,request);
-        selection.bump();
+        boardState.bump();
         return approve && id!=null && !op.equals("delete_job") ? Map.of("jobId",id) : Map.of();
     }
 
@@ -960,7 +950,7 @@ public class PanelService {
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> events(Long requested,Long after) {
-        long project=selection.resolve(requested);
+        long project=boardState.resolve(requested);
         if(after==null) {
             long head=db.queryForObject("select coalesce(max(id),0) from panel_events where project_id=?",Long.class,project);
             return Map.of("projectId",project,"cursor",head,"events",List.of());
@@ -969,7 +959,15 @@ public class PanelService {
             select id,job_id as "jobId",created_at as "createdAt",payload from panel_events
             where project_id=? and id>? order by id limit 50
             """,project,after);
-        rows.forEach(row->row.put("payload",parse(row.get("payload"))));
+        for(var row:rows) {
+            var payload=parse(row.get("payload"));
+            if(payload instanceof ObjectNode event) {
+                if(LEGACY_SELECTION.equals(event.path("operation").asText()))event.put("operation","retired");
+                if(event.get("actions") instanceof ArrayNode actions)
+                    for(int i=actions.size()-1;i>=0;i--)if(LEGACY_SELECTION.equals(actions.get(i).asText()))actions.remove(i);
+            }
+            row.put("payload",payload);
+        }
         return Map.of("projectId",project,"cursor",rows.isEmpty()?after:rows.getLast().get("id"),"events",rows);
     }
 
@@ -978,26 +976,26 @@ public class PanelService {
         String detail=null;
         if(after!=null && (op.equals("create_job") || op.equals("update_job_status") || changedStatus(before,after)))
             detail=after.path("status").asText(null);
-        // One dashboard alert per transfer, from the receiving project. Selections and notes alert separately.
+        // One dashboard alert per transfer, from the receiving project. Notes alert separately.
         if(op.equals("move_job")) {
-            if(project==after.get("projectId").longValue())selection.alert(project,job,null,op,null);
-        } else if(!op.equals("clear_selection") && !op.equals("add_job_note"))selection.alert(project,job,request,op,detail);
+            if(project==after.get("projectId").longValue())boardState.alert(project,job,null,op,null);
+        } else if(!op.equals("add_job_note"))boardState.alert(project,job,request,op,detail);
         db.update("""
-            insert into panel_history(project_id,actor,operation,job_id,request_id,before_data,after_data,selection_version,idea_id)
-            values (?,?,?,?,?,?,?,?,?)
-            """,project,actor,op,job,request,before==null?null:before.toString(),after==null?null:after.toString(),selection.version(project),
+            insert into panel_history(project_id,actor,operation,job_id,request_id,before_data,after_data,idea_id)
+            values (?,?,?,?,?,?,?,?)
+            """,project,actor,op,job,request,before==null?null:before.toString(),after==null?null:after.toString(),
             before!=null && before.has("ideaId")?before.get("ideaId").longValue():null);
     }
 
     @Transactional
     public void undo(long event) {
-        selection.lock();
+        boardState.lock();
         var rows=db.queryForList("select * from panel_history where id=?",event);
         conflict(rows.isEmpty());
         var row=rows.getFirst();
         Long id=(Long)row.get("job_id");
         long project=(Long)row.get("project_id");
-        conflict(project!=selection.active());
+        conflict(project!=boardState.active());
         var before=parse(row.get("before_data"));
         var after=parse(row.get("after_data"));
         conflict(Set.of("undo","return_to_progress","reopen_blocked","archive_job","restore_job").contains(row.get("operation")));
@@ -1005,13 +1003,8 @@ public class PanelService {
             conflict(ideaVersion(idea)!=event);
             conflict(db.update("update panel_ideas set state=? where project_id=? and id=? and state=?",
                 before.get("state").asText(),project,idea,after.get("state").asText())!=1);
-        } else if(id==null) {
-            conflict(selection.version(project)!=(Long)row.get("selection_version") ||
-                db.queryForObject("select max(id) from panel_history where job_id is null and idea_id is null and project_id=?",Long.class,project)!=event);
-            List<Long> selected=new ArrayList<>();
-            before.forEach(n->selected.add(n.asLong()));
-            selection.set(project,selected,selection.version(project));
         } else {
+            conflict(id==null); // Retired board-wide actions cannot be replayed.
             conflict(last(id)!=event);
             conflict("move_job".equals(row.get("operation")));
             if(before.isNull()) {
@@ -1020,15 +1013,12 @@ public class PanelService {
                 governance.revoke(id);
                 jobs.delete(current);
                 jobs.flush();
-                if(current.isSelected())selection.touch(project);
             } else if(after.isNull()) {
-                boolean selected=before.get("selected").asBoolean()&&selection.version(project)==(Long)row.get("selection_version");
                 db.update("""
-                    insert into jobs(project_id,id,title,plan,status,created_at,updated_at,notes,selected,selected_at)
-                    values (?,?,?,?,?,?::timestamptz,now(),?,?,case when ? then now() else null end)
+                    insert into jobs(project_id,id,title,plan,status,created_at,updated_at,notes)
+                    values (?,?,?,?,?,?::timestamptz,now(),?)
                     """,project,id,before.get("title").asText(),before.get("plan").asText(),allowedStatus(Job.Status.parse(before.get("status").asText()),jobNotes(before)).name(),
-                    before.get("createdAt").asText(),jobNotes(before),selected,selected);
-                if(selected)selection.touch(project);
+                    before.get("createdAt").asText(),jobNotes(before));
                 before=json.valueToTree(existing(id));
             } else {
                 Job job=existing(id);
@@ -1045,25 +1035,27 @@ public class PanelService {
         log(project,"Panel","undo",id,(Long)row.get("request_id"),after,before);
         if(changedStatus(after,before))emit(project,id,json.createObjectNode().put("type","status")
             .put("operation","undo").put("from",after.get("status").asText()).put("to",before.get("status").asText()));
-        selection.bump();
+        boardState.bump();
     }
 
     public List<Map<String,Object>> alerts(long after) {
         require(after>=0,"Invalid alert cursor");
-        return db.queryForList("""
+        var rows=db.queryForList("""
             select a.id,a.operation,a.detail,a.created_at as "createdAt",a.project_id as "projectId",
                    p.name as "projectName",a.job_id as "jobId",a.request_id as "requestId",j.title
             from panel_alerts a join panel_projects p on p.id=a.project_id
             left join jobs j on j.id=a.job_id and j.project_id=a.project_id
-            where a.id>? order by a.id limit 100
-            """,after);
+            where a.id>? and a.operation not in ('selection',?) order by a.id limit 100
+            """,after,LEGACY_SELECTION);
+        rows.forEach(row->row.replace("detail",LEGACY_SELECTION,"retired"));
+        return rows;
     }
 
     @Transactional(readOnly=true,isolation=Isolation.REPEATABLE_READ)
     public Map<String,Object> board(Long since) {
-        long rev=selection.revision();
+        long rev=boardState.revision();
         if(since!=null&&since==rev)return null;
-        long project=selection.active();
+        long project=boardState.active();
         var pending=db.queryForList("""
             select r.id,r.actor,r.operation,r.args,r.created_at as "createdAt",
                    r.project_id as "projectId",p.name as "projectName",j.notes as "jobNotes"
@@ -1072,6 +1064,12 @@ public class PanelService {
             where r.state='pending' and p.deleted_at is null order by r.id
             """);
         pending.forEach(p->{
+            if(LEGACY_SELECTION.equals(p.get("operation"))) {
+                p.put("operation","retired");
+                p.put("args",json.createObjectNode());
+                p.remove("jobNotes");
+                return;
+            }
             var args=parse(p.get("args"));
             p.put("args",args);
             var notes=p.remove("jobNotes");
@@ -1087,11 +1085,12 @@ public class PanelService {
         result.put("permissionRevision",permissionRevision(project));
         result.put("autoMode",autoMode(project));
         result.put("approvedJobs",db.queryForList("select job_id from panel_execution where project_id=?",Long.class,project));
-        result.put("alertCursor",db.queryForObject("select coalesce(max(id),0) from panel_alerts",Long.class));
+        // The cursor must point at a deliverable row or older clients will retry an empty page.
+        result.put("alertCursor",db.queryForObject("select coalesce(max(id),0) from panel_alerts where operation not in ('selection',?)",Long.class,LEGACY_SELECTION));
         result.put("archivedIdeas",ideas(project,"archived"));
         result.put("deletedIdeas",ideas(project,"deleted"));
         result.put("deletedProjects",db.queryForList("select id,name from panel_projects where deleted_at is not null order by deleted_at desc,id"));
-        result.putAll(Map.of("revision",rev,"version",selection.version(project),"jobs",jobs.findByProjectIdOrderByIdDesc(project),"pending",pending,
+        result.putAll(Map.of("revision",rev,"jobs",jobs.findByProjectIdOrderByIdDesc(project),"pending",pending,
             "projectId",project,"projects",projects(),"ideas",ideas(project),
             "aiActions",permissions(project),"actionOptions",actionOptions(),
             "archived",jobs.findByProjectIdAndArchivedTrueOrderByIdDesc(project)));
@@ -1100,18 +1099,22 @@ public class PanelService {
 
     @Transactional(readOnly=true)
     public List<Map<String,Object>> history(Long before,Long requested) {
-        long project=selection.active();
+        long project=boardState.active();
         conflict(requested!=null && requested!=project);
         var rows=db.queryForList("""
             select h.id, h.actor, h.operation, h.job_id as "jobId", h.request_id as "requestId",
                 h.created_at as "createdAt", h.before_data as "before", h.after_data as "after",
                 h.operation not in ('undo','move_job','return_to_progress','reopen_blocked','archive_job','restore_job') and not exists(select 1 from panel_history x
                     where x.job_id is not distinct from h.job_id and x.idea_id is not distinct from h.idea_id
-                    and x.project_id=h.project_id and x.id>h.id)
-                and (h.idea_id is not null or h.job_id is not null or h.selection_version=(select selection_version from panel_projects where id=h.project_id)) as "canUndo"
-            from panel_history h where project_id=? and id<? order by id desc limit 30
+                    and x.project_id=h.project_id and x.id>h.id) as "canUndo"
+            from panel_history h where project_id=? and id<? and (h.idea_id is not null or h.job_id is not null)
+            order by id desc limit 30
             """,project,before==null?Long.MAX_VALUE:before);
-        rows.forEach(r->{r.put("before",parse(r.get("before")));r.put("after",parse(r.get("after")));});
+        for(var row:rows)for(String key:List.of("before","after")) {
+            var snapshot=parse(row.get(key));
+            if(snapshot instanceof ObjectNode obj)obj.remove(List.of("selected","selectedAt"));
+            row.put(key,snapshot);
+        }
         return rows;
     }
 }

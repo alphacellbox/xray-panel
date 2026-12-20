@@ -40,18 +40,11 @@ public class Job {
     @Column(nullable = false)
     private Instant updatedAt = Instant.now();
 
-    @Column(nullable = false, columnDefinition = "boolean default false")
-    private boolean selected = false;
-
-    private Instant selectedAt;
-
     @Column(nullable=false,columnDefinition="boolean default false")
     private boolean archived;
     public boolean isArchived() { return archived; }
     void archive(boolean value) {
         archived=value;
-        selected=false;
-        selectedAt=null;
     }
 
     @Column(nullable=false, columnDefinition="text default '[]'")
@@ -100,14 +93,9 @@ public class Job {
     public Long getProjectId() { return projectId; }
     void moveTo(long project) {
         projectId=project;
-        selected=false;
-        selectedAt=null;
     }
     protected Job() {}
     Job(long project) { projectId=project; }
-
-    public boolean isSelected() { return selected; }
-    public Instant getSelectedAt() { return selectedAt; }
 
     @PreUpdate
     void touch() { updatedAt = Instant.now(); }

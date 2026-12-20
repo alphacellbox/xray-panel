@@ -34,7 +34,7 @@ function Source({ entry }) {
   </small>
 }
 
-function PlanEditor({ job, action, busy, editor }) {
+export function PlanEditor({ job, action, busy, editor }) {
   const {draft, setDraft} = editor
   const version = job.activity.planRevision
   if (!draft) return <button className="ghost work-small" disabled={busy}
@@ -119,12 +119,12 @@ function History({job, expanded, remember}) {
   </>
 }
 
-export function ActivityDetails({job,action,busy,editor}) {
+export function ActivityDetails({job,action,busy,editor,zoomed=false}) {
   const {revision,planRevision}=job.activity
-  const [expanded, setExpanded]=useState({plans:false,events:false})
+  const [expanded, setExpanded]=useState({plans:zoomed,events:zoomed})
   const remember=(key,value)=>setExpanded(prev=>prev[key]===value ? prev : {...prev,[key]:value})
   return <div className="work-details">
-    {!job.archived && <PlanEditor job={job} action={action} busy={busy} editor={editor}/>}
+    {!zoomed && !job.archived && <PlanEditor job={job} action={action} busy={busy} editor={editor}/>}
     <History key={`${job.projectId}/${job.id}/${revision}/${planRevision}`} job={job} expanded={expanded} remember={remember}/>
   </div>
 }

@@ -235,6 +235,10 @@ test('classifications are conservative and X-Ray has an exact allowlist',()=>{
   assert.equal(classify('Agent'),'delegate')
   assert.equal(classify('apply_patch'),'edit')
   assert.equal(classify('mcp__xray_panel__list_jobs'),'panel')
+  for(const prefix of ['mcp__xray_panel__','mcp__xray-panel__','xray_panel_']){
+    assert.equal(classify(prefix+'get_selected_jobs'),'other')
+    assert.equal(classify(prefix+'clear_selection'),'other')
+  }
   assert.equal(classify('mcp__xray_panel__edit_job'),'panel')
   assert.equal(classify('xray_panel_edit_job'),'panel')
   assert.equal(classify('xray_panel_edit_job_extra'),'other')

@@ -2,6 +2,10 @@
 
 ## Plans and current work
 
+Click a job card or its **Zoom in** button to open it in a near-full-screen view. You can also focus the card and press **Enter** or **Space**. This works on the board, in Backlog and in Archived. The plan, notes, blockers, progress, gaps and activity use two columns on wider screens and stack on small screens. Scroll down for earlier updates and use **Older updates** for another page.
+
+**Close** stays at the top. It and **Escape** return you to the same place on the board. Filters, open details and drafts for plans and blocker resolutions stay in this tab. Opening a card makes no changes to the job or its permissions. Use the card's other buttons directly, drag its heading to change status or highlight text in the plan to copy it.
+
 The job card shows the latest public step, when it was saved and what comes next. Open **Details → Activity & evidence** to see completed steps, checks, failures and earlier updates. Blockers and open gaps stay on the same card. **Archived → Plan and activity** keeps the history readable. Older jobs may have no step yet.
 
 - **Delayed** means the report arrived more than two minutes after the reported time, including time waiting for review. **Stale** means the last running update is at least ten minutes old. **Offline** marks the last saved view while the panel reconnects. None of these labels changes permissions.
@@ -40,36 +44,36 @@ Double-click start.cmd. The script checks both port owners, builds the backend w
 
 | Component | Local address | What it does |
 | --- | --- | --- |
-| Vite / React | http://localhost:5173 | Dashboard, selections, approvals and history |
+| Vite / React | http://localhost:5173 | Dashboard, job details, approvals and history |
 | Spring Boot | http://127.0.0.1:8090/api/health | Checks the application and database revision |
 | MCP | http://127.0.0.1:8090/mcp | Streamable HTTP with JSON responses |
-| PostgreSQL | Configured by DB_URL | Stores jobs, selection, proposals and snapshots |
+| PostgreSQL | Configured by DB_URL | Stores jobs, proposals and snapshots |
 
 ## Connect and use
 
 Register once in Codex with `codex mcp add xray-panel --url http://127.0.0.1:8090/mcp`. Use the same URL as a remote MCP entry in OpenCode. Refresh tool discovery in existing chats after an update.
 
-Use **Viewing Project** to pick a board, or **+ New project → Create and open** to start an empty one. The dashboard view is shared across tabs, independent of chat sessions. Other tabs normally catch up within three seconds. Jobs, checkboxes, filters, approvals, history and ideas show the chosen project. Project names stay visible so you can switch. This groups work for one owner and does not restrict access by user.
+Use **Viewing Project** to pick a board, or **+ New project → Create and open** to start an empty one. The dashboard view is shared across tabs, independent of chat sessions. Other tabs normally catch up within three seconds. Jobs, filters, history and ideas show the chosen project. The approval inbox covers all projects. Project names stay visible so you can switch. This groups work for one owner and does not restrict access by user.
 
 Open **⋯** beside the picker to rename or delete the current project. Check the name and ID before confirming. Deletion opens another project, declines pending requests and revokes execution approvals. Keep at least one project. **⋯ → Deleted projects → Restore and open** brings the same ID, jobs, ideas, history and settings back. Previously running jobs need fresh approval. Deleted names stay reserved until restored and renamed. These controls belong to the owner dashboard, including when AI permissions are Full.
 
 Use **⋯ → Project folders** to group projects by website. For the first folder, enter a name, check projects such as **Reco**, **QA** and **Triage**, then choose **Create folder**. For another folder, choose **New folder**. The project picker and job move menu show the same groups, with ungrouped projects at the end.
 
-- **Edit** changes the folder name or membership. Each project can have one parent folder. Check a project to move it here, or uncheck it to ungroup it. **Save changes** applies everything together. Jobs follow their project automatically. Project IDs, project names, permissions, approvals and selections stay the same.
+- **Edit** changes the folder name or membership. Each project can have one parent folder. Check a project to move it here, or uncheck it to ungroup it. **Save changes** applies everything together. Jobs follow their project automatically. Project IDs, project names, permissions and approvals stay the same.
 - **Remove → Remove folder** ungroups its projects and keeps every project and job. A deleted project keeps its folder on restore unless that folder was removed. Empty folders stay available in **Project folders**.
 
 - **Right-click a job** and choose a destination project. You can also focus a card and press **Shift+F10**, or use **Details → Move to project** on a touch screen. Archived cards show the same action beside Restore. The current and deleted projects are excluded. Press **Esc** to cancel. Your view stays on the original project.
-- Jobs can move in any status, including Backlog. The ID, status, archive flag, plan, notes, progress and gaps travel together. The destination’s gap penalties determine the displayed estimate. Ideas and linked jobs stay where they are. Moving clears the job’s checkmark, declines its pending requests and ends its execution approval. Inprogress jobs need fresh approval to resume work. Both projects record the move. To reverse it, move the job back. Only the owner can transfer jobs, even with Full AI permissions.
+- Jobs can move in any status, including Backlog. The ID, status, archive flag, plan, notes, progress and gaps travel together. The destination’s gap penalties determine the displayed estimate. Ideas and linked jobs stay where they are. Moving declines the job’s pending requests and ends its execution approval. Inprogress jobs need fresh approval to resume work. Both projects record the move. To reverse it, move the job back. Only the owner can transfer jobs, even with Full AI permissions.
 - Choose **Ideas** in the filter row to see standalone cards. Type an idea and choose **Add idea**. An idea belongs only to the project. It works even with zero jobs. Deleting a job leaves ideas untouched. Matching text within the same project is saved once, ignoring case and surrounding spaces. On upgrade, old idea notes become standalone ideas and pending idea requests become standalone proposals. Historical snapshots stay unchanged.
 
 1. Discuss the plan in chat. Ask the assistant to propose a job.
 2. **Approvals · All projects** shows requests from every board. Check the project name and ID in the colored badge and review the proposed content. **Approve** submits immediately with one click. **Decline** asks for confirmation. Decisions apply to the project stored with the request without switching boards. History and undo are local to the project you’re viewing. New requests pulse briefly unless reduced motion is enabled.
-3. Select cards or all visible cards in a column. Other filtered-out selections are preserved. Wait for **Synced**. If another tab saved first, inspect its choices and choose again.
-4. Ask the assistant to read your selected jobs. Selection is shared by all clients of this installation.
+3. Click the card or **Zoom in** for the full job. Use **Close** or **Escape** to return to the board.
+4. When asking the assistant about a job, give its project and job number. You can name several jobs in one message.
 5. Open **Details** to read the plan and notes. Filter by blockers, workarounds, resolved blockers or discoveries. Choose **Finished** to see jobs with status `done`. Job filters count distinct jobs. The Ideas count only includes standalone ideas. Record gaps as blockers. A workaround references a blocker ID on that same job. Only an explicit resolution closes a blocker.
-6. Open **History & undo** for approved actions, their before/after snapshots, and undo records. Undo the latest eligible change per job. Undoing a creation removes the job. MCP deletion preserves a recoverable snapshot. Undoing that deletion only restores the old checkmark if selection has not changed. Undo is recorded, with no redo. Earlier edits cannot be rolled back over newer changes.
-7. **Details → Archive** removes the job from the board, selection and MCP job lists, declines pending changes to it and keeps its notes and status. Open **Archived → Restore** to return it to the named status without selecting it.
-8. **Delete permanently** is available in Details and Archived. Confirm the displayed job number and title. This removes the job, its notes, job-specific requests and undo history from the live database. It cannot be undone. Existing backups and standalone ideas are unaffected. MCP Full permission does not include permanent deletion, archive or restore.
+6. Open **History & undo** for approved actions, their before/after snapshots, and undo records. Undo the latest eligible change per job. Undoing a creation removes the job. MCP deletion preserves a recoverable snapshot. Undo is recorded, with no redo. Earlier edits cannot be rolled back over newer changes.
+7. **Archive** in Details or the large view removes the job from the board and MCP job lists, declines pending changes to it and keeps its notes and status. Open **Archived → Restore** to return it to the named status.
+8. **Delete permanently** is available in Details, the large view and Archived. Confirm the displayed job number and title. This removes the job, its notes, job-specific requests and undo history from the live database. It cannot be undone. Existing backups and standalone ideas are unaffected. MCP Full permission does not include permanent deletion, archive or restore.
 
 ## Notifications
 
@@ -77,7 +81,7 @@ The banner covers all projects. Nearby updates share a banner and count. Open **
 
 Approvals get an amber banner and a two-note chime. Pending approvals are shown on opening the panel. Switching projects does not replay activity. Choose all sounds, approval requests only, or other updates only, and adjust volume under **Alerts**. These settings are saved in this browser.
 
-Other updates use a locally generated 480 ms low D (147 Hz) with a soft fade. Checkbox changes use 40% of normal gain. Sound on/off is remembered in this browser. Interact with the panel once to unlock audio. A waiting approval chime plays after that interaction if still pending and sound is on. Unchanged refreshes stay silent.
+Other updates use a locally generated 480 ms low D (147 Hz) with a soft fade. Sound on/off is remembered in this browser. Interact with the panel once to unlock audio. A waiting approval chime plays after that interaction if still pending and sound is on. Unchanged refreshes stay silent.
 
 The dashboard checks for new events about every three seconds, including intermediate changes between refreshes. The server keeps roughly 10,000 recent events. Use History for a project’s change log.
 
@@ -85,7 +89,7 @@ For Windows notifications, enable **Alerts → Desktop alerts** and allow notifi
 
 ## Backlog
 
-Open **Backlog** beside Archived to add a job with a title and plan. This flat project view has no workflow columns. Open **Move to Planned** to put a card on the board, or **Move to Backlog** on a Planned card to park it again. Both moves retain the ID, selection, plan, notes and blocker history. Ideas remain independent.
+Open **Backlog** beside Archived to add a job with a title and plan. This flat project view has no workflow columns. Open **Move to Planned** to put a card on the board, or **Move to Backlog** on a Planned card to park it again. Both moves retain the ID, plan, notes and blocker history. Ideas remain independent.
 
 For MCP, use `status: "backlog"` in create_job, list_jobs or update_job_status. Parking stops work. Return it with update_job_status and `status: "planned"`.
 
@@ -93,7 +97,7 @@ For MCP, use `status: "backlog"` in create_job, list_jobs or update_job_status. 
 
 **Done rule.** Resolve each open blocker or link at least one current Partial or Successful workaround to that specific blocker. Failed attempts and previous outcomes do not count. Done keeps open blockers visible. A pending approval is checked again at approval time. A new uncovered blocker or a downgrade of the last qualifying workaround returns the job to Blocked. Resolving the last blocker returns a blocked job to Inprogress for a fresh completion decision.
 
-Drag a card between **Planned → On pause → Inprogress → Blocked → Done**, or approve a status proposal from MCP. A drop updates the job immediately and preserves the checkmark. A stale board is refreshed instead of overwriting a newer decision. Use History & undo to reverse the latest change.
+Drag a card between **Planned → On pause → Inprogress → Blocked → Done**, or approve a status proposal from MCP. A drop updates the job immediately. A stale board is refreshed instead of overwriting a newer decision. Use History & undo to reverse the latest change.
 
 - **Blockers** shows jobs with an open or resolved blocker. **Workarounds** shows jobs with recorded attempts. **Resolved** shows jobs with at least one resolved blocker, even when another remains open. Combine any job filters to show only jobs matching every selection. Counts show how many jobs match if you add a filter. Click an active filter to remove it or choose All jobs to reset. Filters apply to each job as a whole, even if different blockers on that job meet different conditions. Ideas remain separate.
 - Each blocker has its own group on the job card, including its attempts and final resolution. A direct fix can have no attempts. Older outcomes are kept on new corrections. Open **Details** to edit outcomes or resolve a blocker. Set the outcome to **Failed**, **Partial** or **Successful**. Older attempts without an outcome show **Outcome not recorded**.
@@ -106,10 +110,10 @@ The board and MCP expose `planned`, `paused` (On pause), `inprogress`, `blocked`
 - `list_projects` returns IDs, names and a dashboard-only `viewing` flag. Ask which project to use when unclear. All calls except `list_projects` and `get_request` require `projectId`. Check the returned project on request lookups. Proposals stay in their original project for approval.
 - Send `Use X-Ray project "Default Project" for this session` or `Use X-Ray project #1` as a standalone prompt. Repeat to switch. OpenCode uses `xray_followup` with `action: "select"` and `projectId`; Codex and Claude use the prompt hook. Preferences are stored per harness and hashed chat ID under `~/.xray-panel/sessions/`, separate from event cursors. They grant no permissions. Multiple chats may choose the same project. MCP-only clients must retain the choice in their own chat context; a transport connection may serve several chats.
 - `create_project` takes a name. Approve it in the global inbox and use get_request to read createdProjectId. Creation through MCP keeps the current board open. `list_ideas` reads a project's ideas. `add_idea` proposes text without any job. Never create a job for an idea.
-- Other direct reads are list_jobs, get_selected_jobs and get_request. Request status is pending, approved or rejected. A successful create request receives a job ID upon approval.
+- Other direct reads are list_jobs and get_request. Request status is pending, approved or rejected. A successful create request receives a job ID upon approval.
 - `get_events({"projectId":1})` returns a starting cursor without old messages. Pass `{"projectId":1,"after":cursor}` for up to 50 later events in order; use `after:0` to replay retained events. Keep a separate cursor for each project and consumer. Advance it only after delivery. Event IDs can have gaps. A permanent job deletion erases that job's events.
 - OpenCode checks the session project when it prepares context. Notices are informational and do not wake idle chats. Old watch configuration is ignored.
-- create_job, edit_job, delete_job, update_job_status, clear_selection and add_job_note queue proposals. Use get_request with the returned requestId. Do not repeat a pending change. For title or plan edits send the current `planRevision` from `get_job_activity` or the job's `activity` in `list_jobs`. Missing revisions require owner review even with Full permission. The panel rejects stale edits and completions against a superseded plan. Undo restores the preceding values. Requests are single-use and require the original project, job and any referenced note. A deletion needs a fresh proposal if the job changed.
+- create_job, edit_job, delete_job, update_job_status and add_job_note queue proposals. Use get_request with the returned requestId. Do not repeat a pending change. For title or plan edits send the current `planRevision` from `get_job_activity` or the job's `activity` in `list_jobs`. Missing revisions require owner review even with Full permission. The panel rejects stale edits and completions against a superseded plan. Undo restores the preceding values. Requests are single-use and require the original project, job and any referenced note. A deletion needs a fresh proposal if the job changed.
 - On start, reconnect, conflict or context reset, read `get_job_activity({projectId,id})`. It returns the current plan, public activity, plan history, blockers, gaps when enabled and the newest 30 events. For older events pass the `before` cursor. Check `check_execution` separately. `GET /api/jobs/{id}/activity?projectId=N` serves the dashboard for the viewed project only. The board includes a compact `activity` map keyed by job ID.
 - On an initialized MCP connection, call `report_job_activity` with `projectId`, `id`, the latest activity `revision`, a new lowercase UUID `eventId`, `kind` (`step`, `milestone` or `failure`), `step` and `next`. A milestone requires `completed` and `evidence`. Use short single lines of up to 180 characters each, or 300 for evidence. Use `reportedAt` for a delayed report (ISO timestamp). Never include secrets, prompts, raw commands, output or internal reasoning. The server checks common sensitive formats; the sender must also review the text.
 - A valid step, milestone or failure returns an `approved` receipt with `activityRevision` immediately. The saved `report_job_activity` permission controls only connector reports (`tool` and `toolFailure`). Progress estimates and other board changes still follow their own permissions.
@@ -118,9 +122,9 @@ The board and MCP expose `planned`, `paused` (On pause), `inprogress`, `blocked`
 - add_job_note accepts id, kind and text. Kinds are blocker, workaround, unfinished, discovery and missing. Workarounds require a string blockerId from the job's notes and an outcome.
 - `add_blocker(id,text)`, `add_workaround(id,blockerId,text,outcome)`, `update_workaround(id,workaroundId,outcome)` and `resolve_blocker(id,blockerId,resolution)` propose changes. Use job IDs for id and string note IDs from list_jobs for blockerId and workaroundId. Outcomes are failed, partial or successful. Use resolvedAt and resolution to identify closed blockers. Approve each proposal before using its note ID.
 - The owner UI posts to /api/jobs/{id}/action with projectId, current board revision and action (including update_job_status, edit_job with plan and planRevision, resolve_blocker or update_workaround). Browser-only changes use the same validation and undo history as approved proposals.
-- GET /api/board returns revision, version, projectId, projects, folders, ideas, jobs and pending requests. GET /api/board?since=N returns 204 when unchanged. A changed board still returns the complete snapshot. History loads separately in pages of 30 using GET /api/history?projectId=N. Reload older tabs after upgrading.
+- GET /api/board returns revision, projectId, projects, folders, ideas, jobs and pending requests. GET /api/board?since=N returns 204 when unchanged. A changed board still returns the complete snapshot. History loads separately in pages of 30 using GET /api/history?projectId=N. Reload older tabs after upgrading.
 - Each folder has `id`, `name` and `projectIds`, including any deleted members. The dashboard sends `create`, `update` or `remove` to POST /api/project/folder with the viewed `projectId` and board `revision`. Updates and removals require `folderId` and `confirmName`. Creation and update require a unique name and the entire list of active member IDs. A stale board or unavailable project returns 409 and rolls back the whole change. MCP keeps its flat `list_projects` response and has no folder controls.
-- PUT /api/selection requires projectId, ids and version from the latest board. A stale version returns 409. A single transaction locks the panel state row. Browser writes require a permitted local Origin and X-Panel-Action header. The previous unversioned selection write is intentionally rejected.
+- Browser writes require a permitted local Origin and X-Panel-Action header. A stale job action returns 409. After upgrading, decline any pending **Retired action** requests. Older database snapshots are preserved.
 - Each initialized MCP client receives a session ID. History displays the supplied client name and a short session identifier, or an unknown label when unavailable. These are self-reported, not authenticated model identities. No approval tool is exposed through MCP.
 - This is a trusted single-user localhost application. Origin and header checks separate browser actions from MCP operations. They cannot authenticate a human against an arbitrary local program that can send HTTP headers. Do not forward the service publicly. Plans and historical snapshots remain in the database even after a job is removed.
 - Plan versions are recovered from available snapshots. If the original snapshot is missing, the first available version is labeled **Earliest recorded plan**. Activity begins with the first recorded event after the upgrade.
@@ -137,7 +141,7 @@ $env:PANEL_BROWSER_TEST = '1'
 mvn test
 ```
 
-The browser test needs Python Playwright and Chromium. It uses a visible window, built frontend assets and the random-port Spring test application. Playwright intercepts the test page's API requests and forwards them to this test instance. The live no-write check is separate. Stop the disposable database after testing.
+The browser tests need Python Playwright and Chromium. They use a visible window, built frontend assets and the random-port Spring test application. Playwright intercepts the test page's API requests and forwards them to this test instance. `PanelTest#syntheticZoomBrowser` checks both ways of opening a busy job at normal zoom, keyboard access, drafts, scrolling and actions. The live no-write check is separate. Stop the disposable database after testing.
 
 ## Recovery
 
@@ -145,7 +149,7 @@ Keep database backups outside version control. To return to the original version
 
 ## AI Governance and Codex notices
 
-Start the panel before using the connectors. Open **AI Governance** in the header. This is separate from automatic MCP approvals under **AI permissions**. Permission saves use the project's permissionRevision. Changing a card or selection no longer invalidates an open permission dialog.
+Start the panel before using the connectors. Open **AI Governance** in the header. This is separate from automatic MCP approvals under **AI permissions**. Permission saves use the project's permissionRevision. Changing a card keeps an open permission dialog valid.
 
 **AI permissions → Auto mode** defaults to off. When enabled it approves explicit Inprogress requests in that project for new jobs or unblocked planned jobs without previous starts or stops. Existing requests and resumes still need review. Turning it off affects future approvals. Pause or revoke to stop current work.
 

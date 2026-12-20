@@ -56,10 +56,14 @@ with sync_playwright() as p:
         confirmations.append(dialog.message)
         dialog.accept()
     page.on('dialog',confirm)
-    if sys.argv[2:] == ['activity']:
-        from activity_browser import check_activity
+    if sys.argv[2:] in (['activity'],['zoom']):
         connect()
-        check_activity(page,mcp,connect,intercept)
+        if sys.argv[2]=='zoom':
+            from zoom_browser import check_zoom
+            check_zoom(page,mcp)
+        else:
+            from activity_browser import check_activity
+            check_activity(page,mcp,connect,intercept)
         assert not errors,errors
         browser.close()
         sys.exit(0)
@@ -128,9 +132,13 @@ with sync_playwright() as p:
     assert page.evaluate('window.arrivals')==[{'job':str(job)}]
     page.emulate_media(reduced_motion='reduce')
     page.locator('article h3').click()
+    zoom=page.locator('dialog.job-zoom')
+    expect(zoom.locator('h2')).to_have_text('Synthetic job')
+    page.keyboard.press('Escape')
+    expect(zoom).to_have_count(0)
     expect(page.get_by_text('✓ Synced',exact=True)).to_be_visible()
-    assert mcp('get_selected_jobs',{})['jobs'][0]['id']==job
-    print('browser approval and MCP selection passed')
+    assert 'selected' not in mcp('list_jobs',{})[0]
+    print('browser approval and open job passed')
     move_menu=page.get_by_role('menu',name='Move job #')
     page.locator('article').press('Shift+F10')
     expect(move_menu).to_contain_text('Create another project first.')
@@ -157,7 +165,7 @@ with sync_playwright() as p:
     page.locator('.history summary').first.click()
     page.get_by_role('button',name='Undo change').first.click()
     expect(page.locator('article')).to_have_count(1)
-    assert mcp('get_selected_jobs',{})['count']==1
+    assert mcp('list_jobs',{})[0]['id']==job
     assert not errors,errors
     print('delete and undo passed')
     refused=mcp('edit_job',dict(id=job,title='Declined'))
@@ -311,11 +319,11 @@ with sync_playwright() as p:
     page.get_by_role('button',name='Create and open').click()
     expect(page.locator('article')).to_have_count(0)
     expect(page.locator('button.idea b')).to_have_text('0')
-    expect(page.locator('.selected-count')).to_have_text('0 selected')
+    expect(page.locator('.selected-count')).to_have_count(0)
     picker=page.get_by_role('combobox',name='Viewing Project')
     second=int(picker.input_value())
     picker.select_option(value='1')
-    expect(page.locator('.selected-count')).to_have_text('1 selected')
+    expect(page.locator(f'article[data-job="{job}"] .job-card__zoom')).to_be_visible()
     original=mcp('list_jobs',{'projectId':1})
     label=f'Second (#{second})'
     assert page.evaluate('window.desktopAlerts')==[]
@@ -400,7 +408,7 @@ with sync_playwright() as p:
     assert mcp('list_jobs',dict(status='paused'))[0]['id']==job
     page.reload(wait_until='domcontentloaded')
     expect(page.locator('.paused .job-card__badge').first).to_have_text('On pause')
-    expect(page.locator('.selected-count')).to_have_text('1 selected')
+    expect(page.locator('.paused .job-card__zoom')).to_be_visible()
     page.locator('.paused .job-card__expand').click()
     details=page.locator('.paused .job-card__details')
     expect(details.locator('.job-card__detail-text')).to_be_visible()
@@ -441,7 +449,7 @@ with sync_playwright() as p:
     approve()
     page.locator('.inprogress article h3').drag_to(page.locator('.blocked .empty'))
     expect(page.locator('.blocked article')).to_have_count(1)
-    assert mcp('get_selected_jobs',{})['count']==1
+    expect(zoom).to_have_count(0)
     ref=mcp('list_jobs',{})[0]['notes'][-1]['id']
     mcp('add_workaround',dict(id=job,text='Synthetic attempt',blockerId=ref,outcome='partial'))
     approve()
@@ -792,7 +800,7 @@ with sync_playwright() as p:
     expect(folders).to_have_count(0)
     assert group_names()==['Folder: '+long_folder]
     print('Folder membership after project restore, touch editing and stale removal protection passed')
-    print('projects, selections, standalone Ideas and Finished passed')
+    print('projects, standalone Ideas and Finished passed')
 
     # Only synthetic jobs on the random-port server. Keep the real UI and the real DB untouched.
     page.set_viewport_size(dict(width=1450,height=900))
@@ -890,7 +898,9 @@ with sync_playwright() as p:
     numbered(archived).get_by_role('button',name='Archive',exact=True).click()
     expect(numbered(archived)).to_have_count(0)
     numbered(running).locator('h3').click()
-    expect(page.locator('.selected-count')).to_have_text('1 selected')
+    expect(zoom.locator('.job-zoom__bar')).to_contain_text(f'Job #{running}')
+    zoom.get_by_role('button',name='Close',exact=True).click()
+    expect(zoom).to_have_count(0)
     expect(page.get_by_text('✓ Synced',exact=True)).to_be_visible()
     planned_id=next(j['id'] for j in saved_jobs if j['title']=='Approve across boards')
     measured=next(j['id'] for j in saved_jobs if j['title']=='First')
@@ -912,11 +922,11 @@ with sync_playwright() as p:
         expect(card).to_have_count(0)
         expect(picker).to_have_value(str(second))
         moved=next(row for row in mcp('list_jobs',{}) if row['id']==i)
-        assert moved['status']==status and not moved['selected']
+        assert moved['status']==status and 'selected' not in moved
         for key in ('title','plan','notes'):
             assert moved[key]==before[i][key]
         if status=='inprogress':
-            expect(page.locator('.selected-count')).to_have_text('0 selected')
+            expect(zoom).to_have_count(0)
             assert mcp('get_request',dict(id=pending['requestId']))['state']=='rejected'
             assert not mcp('check_execution',dict(jobId=i,action='command'))['allowed']
     assert not set(moves).intersection(j['id'] for j in mcp('list_jobs',dict(projectId=second)))
@@ -937,7 +947,7 @@ with sync_playwright() as p:
     expect(page.locator('button.archived b')).to_have_text('1')
     page.locator('button.archived').click()
     expect(numbered(archived)).to_contain_text('Move archived')
-    print('Right-click and keyboard moves: all six statuses, archive, selection, approvals, Done summary and history passed')
+    print('Right-click and keyboard moves: all six statuses, archive, approvals, Done summary and history passed')
 
     touch=browser.new_page(viewport={'width':320,'height':640},is_mobile=True,has_touch=True,reduced_motion='reduce')
     touch.set_default_timeout(10000)

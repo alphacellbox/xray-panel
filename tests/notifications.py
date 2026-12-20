@@ -7,8 +7,8 @@ dist=Path(__file__).resolve().parents[1]/'frontend'/'dist'
 notes=[dict(id='1',kind='blocker',text='Database connection failed')]
 for i,(outcome,text) in enumerate(zip(['failed','partial','successful'],['Restart database','Temporary database','Correct configuration']),2):
     notes.append(dict(id=str(i),kind='workaround',blockerId='1',outcome=outcome,text=text))
-job=dict(id=14,title='Sync database',status='blocked',notes=notes,plan='Check the connection.',selected=False)
-board=dict(version=0,revision=1,projectId=1,projects=[dict(id=1,name='Demo')],jobs=[job],ideas=[],pending=[])
+job=dict(id=14,projectId=1,title='Sync database',status='blocked',notes=notes,plan='Check the connection.')
+board=dict(revision=1,projectId=1,projects=[dict(id=1,name='Demo')],jobs=[job],ideas=[],pending=[])
 alerts=[]
 def intercept(route):
     url=route.request.url.split('?')[0]
@@ -17,11 +17,6 @@ def intercept(route):
     if url.endswith('/api/alerts'):
         after=int(route.request.url.split('after=')[1])
         return route.fulfill(json=[event for event in alerts if event['id']>after])
-    if url.endswith('/api/selection'):
-        job['selected']=14 in route.request.post_data_json['ids']
-        board['version']+=1
-        board['revision']+=1
-        return route.fulfill(json=dict(version=board['version'],ids=[14] if job['selected'] else []))
     if url.startswith('http://localhost:5173/'):
         path=(dist/(url.split('5173/')[1] or 'index.html')).resolve()
         if path.is_relative_to(dist) and path.is_file():
@@ -51,9 +46,14 @@ with sync_playwright() as pw:
     expect(page.locator('.attempt-text')).to_have_text(['W-02 — Restart database · Failed','W-03 — Temporary database · Partial','W-04 — Correct configuration · Successful'])
     expect(page.locator('.ocean-notice')).to_have_count(0)
     page.locator('article h3').click()
-    expect(page.locator('.ocean-copy strong')).to_have_text('Selection saved')
+    page.locator('.job-zoom').get_by_role('button',name='Close').click()
+    expect(page.locator('.ocean-notice')).to_have_count(0)
+    assert page.evaluate('window.samples.length')==0
+    job['plan']='Check the connection again.'
+    board['revision']+=1
+    expect(page.locator('.ocean-copy strong')).to_have_text('Job edited',timeout=7500)
     page.wait_for_function('window.samples.length===1')
-    assert abs(page.evaluate('window.samples[0].gain')-.4)<.001
+    assert page.evaluate('window.samples[0].gain')==1
     board['pending']=[dict(id=99,operation='add_blocker',args=dict(currentTitle='Sync database',text='Test'),createdAt='2026-12-17T08:00:00Z')]
     board['revision']+=1
     expect(page.locator('.ocean-copy strong')).to_have_text('Approval needed',timeout=7500)
@@ -73,11 +73,12 @@ with sync_playwright() as pw:
     page.set_viewport_size(dict(width=360,height=810))
     expect(page.locator('.ocean-copy strong')).to_have_text('Sound muted')
     assert page.locator('.ocean-notice').evaluate("e=>getComputedStyle(e).animationName")=='none'
-    page.locator('article h3').click()
-    expect(page.locator('.ocean-copy strong')).to_have_text('Selection saved')
+    job['plan']='Verify the connection.'
+    board['revision']+=1
+    expect(page.locator('.ocean-copy strong')).to_have_text('Job edited',timeout=7500)
     assert page.evaluate('window.samples.length')==2
     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-    expect(page.locator('.ocean-notice')).to_have_count(0)
+    expect(page.locator('.ocean-notice')).to_have_count(0,timeout=7500)
     page.reload(wait_until='domcontentloaded')
     expect(page.locator('.ocean-copy strong')).to_have_text('Approval needed')
     expect(page.get_by_role('button',name='Sound off')).to_be_visible()
@@ -93,19 +94,21 @@ with sync_playwright() as pw:
     page.locator('h1').click()
     page.wait_for_timeout(650)
     assert page.evaluate('window.samples.length')==1
-    # A checkbox click saves and refreshes the board. Deliver two approvals
-    # together with that refresh, just after the sound preview.
+    # Deliver two approvals in a single refresh after the sound preview.
     page.get_by_role('button',name='Sound on').click()
     page.get_by_role('button',name='Sound off').click()
     board['pending']+=[dict(board['pending'][0],id=i) for i in [100,101]]
     board['revision']+=1
-    page.locator('article h3').click()
-    expect(page.locator('.ocean-copy strong')).to_have_text('Approval needed')
+    expect(page.locator('.ocean-copy strong')).to_have_text('Approval needed',timeout=7500)
     expect(page.locator('.ocean-copy span')).to_contain_text('#100')
     page.wait_for_function('window.samples.length===3')
     assert page.evaluate('window.samples[2].duration')==.46
     page.wait_for_timeout(3250)
     assert page.evaluate('window.samples.length')==3
+    board.update(pending=[],revision=board['revision']+1)
+    expect(page.locator('.ocean-copy strong')).to_have_text('Request closed',timeout=7500)
+    page.wait_for_function('window.samples.length===4')
+    assert abs(page.evaluate('window.samples[3].gain')-.4)<.001
     print('Approval chime, muted startup, deferred unlock and batching passed')
     print('Tree, animation, reduced motion, dismissal, timeout, mute and audio passed',samples)
     # An owner transfer should produce a single destination alert, not a second removal alert.

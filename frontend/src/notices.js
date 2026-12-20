@@ -5,12 +5,12 @@ export const names = {reopen_blocked:'Reopened · uncovered blocker',return_to_p
   update_workaround:'Update workaround',create_project:'Create project', move_job:'Move job', add_idea:'Add idea',create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
   archive_job:'Archive job',restore_job:'Restore job',
   archive_idea:'Archive idea',restore_idea:'Restore idea',delete_idea:'Delete idea',
-  delete_job:'Delete job', clear_selection:'Clear selection', add_job_note:'Add note', undo:'Undo'}
+  delete_job:'Delete job', retired:'Retired action', add_job_note:'Add note', undo:'Undo'}
 
 const index = list => new Map(list.map(item=>[item.id,item]))
 const label = job => '#'+job.id+' · '+job.title
 
-const alertNames={...names,selection:'Selection saved',permissions:'AI permissions changed',
+const alertNames={...names,permissions:'AI permissions changed',
   move_job:'Job moved to this project',
   rename_project:'Project renamed',delete_project:'Project deleted',restore_project:'Project restored',
   policy:'Project rules changed',global_policy:'Global rules changed',revoke:'Execution revoked',
@@ -29,7 +29,7 @@ export function projectAlert(row) {
   if(detail && decision)subject.push(names[detail] || detail)
   else if(detail && op==='update_job_status')title+=' to '+statusLabel(detail)
   else if(detail)subject.push(statusLabel(detail))
-  const tone=op==='pending'?'waiting':op==='selection'?'quiet':
+  const tone=op==='pending'?'waiting':
     ['blocked','blocker','failed'].includes(detail)||['add_blocker','revoke','rejected'].includes(op)?'danger':
     detail==='done'||['approved','resolve_blocker'].includes(op)?'good':op.includes('idea')?'idea':'info'
   return {id,project,createdAt,title,detail:subject.join(' · '),tone,approvalId:op==='pending'?requestId:null}
@@ -58,7 +58,7 @@ export function changes(before,after) {
     events.push({approvalId:p.id,tone:'waiting',title:'Approval needed',
       project:`${p.projectName} (#${p.projectId})`,
       detail:p.projectName+' (#'+p.projectId+') · Request #'+p.id+' · '+(names[p.operation] || p.operation)+' · '+
-        (p.args.currentTitle || p.args.title || p.args.name || p.args.text || 'Selection')})
+        (p.args.currentTitle || p.args.title || p.args.name || p.args.text || 'Project request')})
   }
   if(entering){
     if(before && !events.length) add('Project opened',after.projects.find(p=>p.id===after.projectId)?.name)
@@ -70,12 +70,10 @@ export function changes(before,after) {
   for(const idea of fresh(before.archivedIdeas||[],after.archivedIdeas||[])) add('Idea archived',idea.text,'idea')
   for(const idea of fresh(before.deletedIdeas||[],after.deletedIdeas||[])) add('Idea moved to Deleted',idea.text,'idea')
   const old=index(before.jobs)
-  let selection=false
   for(const job of after.jobs){
     const prev=old.get(job.id)
     if(!prev){ add(before.archived?.some(j=>j.id===job.id)?'Job restored':'Job added',label(job),'good');continue }
     old.delete(job.id)
-    if(prev.selected!==job.selected) selection=true
     if(prev.status!==job.status)
       add('Job moved to '+statusLabel(job.status),label(job),job.status==='blocked'?'danger':job.status==='done'?'good':'info')
     if(prev.title!==job.title || prev.plan!==job.plan) add('Job edited',label(job))
@@ -96,7 +94,6 @@ export function changes(before,after) {
     if(notes.size) add('Notes updated',label(job))
   }
   for(const job of old.values()) add(after.archived?.some(j=>j.id===job.id)?'Job archived':'Job removed',label(job),'waiting')
-  if(selection) add('Selection saved',after.jobs.filter(j=>j.selected).length+' selected','quiet')
   if(!events.length && fresh(after.pending,before.pending).length)
     add('Request closed','The pending list changed','quiet')
   return events

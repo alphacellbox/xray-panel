@@ -30,11 +30,7 @@ button.access.mode-2{color:#ffd488;border-color:#e5ae4e}
 .job-controls button.ghost{font-size:12px;white-space:normal;padding:7px 9px}
 .job-controls button.purge{color:#ffa7af;border-color:#ad506065}
 .job-controls button.purge:hover{background:#54222e}
-.job-card.archived-card{cursor:default;overflow-wrap:anywhere;--c:#a9bad6}
-.selected-count { padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.1);
-  color: #9aa4b8; transition: all .3s; font-variant-numeric: tabular-nums; }
-.selected-count.on { color: #fff; border-color: var(--planned); box-shadow: 0 0 18px -2px var(--planned); }
-.counter-num { display: inline-block; min-width: 1ch; font-weight: 700; }
+.job-card.archived-card{cursor:pointer;overflow-wrap:anywhere;--c:#a9bad6}
 button.ghost { padding: 6px 14px; border-radius: 999px; background: rgba(255,255,255,.05); border: 1px solid rgba(255,255,255,.12);
   color: #cfd6e6; cursor: pointer; font: inherit; transition: all .2s; }
 button.ghost:hover { background: rgba(255,255,255,.1); transform: translateY(-1px); }
@@ -58,22 +54,10 @@ button.ghost.active { border-color: var(--done); color: var(--done); box-shadow:
 .pill { margin-left: auto; padding: 2px 10px; border-radius: 999px; font-size: .8rem; color: var(--c); border: 1px solid var(--c); box-shadow: 0 0 10px -4px var(--c); }
 .empty { text-align: center; color: #4d566b; padding: 22px 0; font-size: .9rem; }
 
-/* custom checkbox */
-.check { position: relative; display: inline-flex; cursor: pointer; }
-.check input { position: absolute; opacity: 0; inset: 0; width: 100%; height: 100%; margin: 0; cursor: pointer; }
-.check .box { width: 20px; height: 20px; border-radius: 6px; border: 1.5px solid #4d566b; background: rgba(255,255,255,.03); transition: all .2s; display: grid; place-items: center; }
-.check input:focus-visible + .box { outline: 2px solid #fff; outline-offset: 2px; }
-.check input:checked + .box, .check input:indeterminate + .box { border-color: var(--c, var(--planned)); background: var(--c, var(--planned)); box-shadow: 0 0 12px var(--c, var(--planned)); }
-.check input:checked + .box::after { content: ''; width: 5px; height: 10px; border: solid #000; border-width: 0 2px 2px 0; transform: rotate(45deg) translate(-1px, -1px); animation: pop .25s ease; }
-.check input:indeterminate + .box::after { content: ''; width: 10px; height: 2px; background: #000; }
-.check input:disabled + .box { opacity: .35; cursor: default; }
-.col .check { --c: inherit; }
-.col.planned .check { --c: var(--planned); } .col.inprogress .check { --c: var(--inprogress); } .col.done .check { --c: var(--done); }
 @keyframes rise { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
 @keyframes flow { to { background-position: 300% 0; } }
 @keyframes spin { to { --angle: 360deg; } }
 @keyframes pulse { 0%,100% { box-shadow: 0 0 14px -6px var(--c); } 50% { box-shadow: 0 0 26px -2px var(--c); } }
-@keyframes pop { from { transform: rotate(45deg) scale(0); } to { transform: rotate(45deg) translate(-1px, -1px) scale(1); } }
 
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
@@ -128,13 +112,10 @@ button.danger,.error{color:#ffb4bd;border:1px solid #963448;background:#351421}
 .job-card__heading p{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .job-card .job-card__status{color:var(--c);background:var(--c)}
 .job-card .job-card__meta{flex-wrap:wrap}
-.job-card .job-card__check input{width:18px;height:18px;cursor:pointer}
-.job-card .job-card__check input:focus-visible+span{outline:2px solid white;outline-offset:3px}
 .job-card .job-card__expand{font:inherit;font-size:13px;color:#9ec5ff}
 .job-card .job-card__details{cursor:text;padding-left:0}
 .job-card__notes small{overflow-wrap:anywhere}
 .job-card .job-card__note-head{flex-wrap:wrap}
-.job-card.is-selected{box-shadow:inset 3px 0 var(--c)}
 @media(max-width:600px){main{padding:16px 12px}.col{padding:10px}.toolbar{font-size:.8rem}}
 .project-row,.project-row form,.idea-view form{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .project-row{margin:18px 0 10px}

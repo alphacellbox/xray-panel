@@ -9,7 +9,6 @@ const projectLabel = p => `${p.projectName} (#${p.projectId})`
 
 function Snapshot({ data }) {
   if (!data) return null
-  if (Array.isArray(data)) return <p>Selection · {data.map(id=>'#'+id).join(', ') || 'Empty'}</p>
   return <>
     {data.projectName && <p>{projectLabel(data)}{data.archived && ' · Archived'}</p>}
     {data.name && <strong>{data.name}</strong>}
@@ -36,7 +35,6 @@ function Snapshot({ data }) {
     {data.noteText && <p>#{data.blockerId || data.workaroundId} · {data.noteText}</p>}
     {data.outcome && <p>Outcome · {data.outcome}</p>}
     {data.resolution && <p>Resolution · {data.resolution}</p>}
-    {data.ids && <Snapshot data={data.ids}/>}
     {data.notes?.map(n=><p key={n.id}>#{n.id} · {n.kind} · {n.text}
       {n.blockerId && ' · B-'+n.blockerId}{n.outcome && ' · '+n.outcome}{n.resolution && ' · Resolved · '+n.resolution}</p>)}
   </>
@@ -97,7 +95,7 @@ export default function Activity({ board, refresh, saving, announce, onApproved 
       const uncovered=p.uncoveredBlockerIds || []
       const label=projectLabel(p)
       return <details key={p.id} className="entry pending" style={{'--hue':(p.projectId*137+102)%360}}>
-      <summary><span className="project-badge">{label}</span> #{p.id} · {names[p.operation]} · {p.args.currentTitle || p.args.title || p.args.name || p.args.text ||  'Selected jobs'} <small>{p.actor} · {time(p.createdAt)}</small></summary>
+      <summary><span className="project-badge">{label}</span> #{p.id} · {names[p.operation]} · {p.args.currentTitle || p.args.title || p.args.name || p.args.text || 'Project request'} <small>{p.actor} · {time(p.createdAt)}</small></summary>
       <Snapshot data={p.args}/>
       {p.operation==='edit_job' && <p className="waiting">Saving this change revokes existing execution approval.</p>}
       {uncovered.length>0 && <p role="status" className="waiting">
@@ -106,7 +104,8 @@ export default function Activity({ board, refresh, saving, announce, onApproved 
       {p.args.status==='inprogress' && <p className="waiting">Approval authorizes work on this job.</p>}
       <div className="actions">
         <span className="project-target">For {label}</span>
-        {p.operation==='move_job' ? <span>To move a job, right-click its card.</span> : <button className={'ghost '+(p.operation.startsWith('delete_')?'danger':'accept')} disabled={busy||saving||uncovered.length>0}
+        {p.operation==='retired' ? <span>This action is no longer available.</span> :
+          p.operation==='move_job' ? <span>To move a job, right-click its card.</span> : <button className={'ghost '+(p.operation.startsWith('delete_')?'danger':'accept')} disabled={busy||saving||uncovered.length>0}
           onClick={e=>act('/requests/'+p.id+'/approve',null,e.currentTarget.closest('details').getBoundingClientRect(),p)}>Approve</button>}
         <button className="ghost" disabled={busy||saving} onClick={()=>act('/requests/'+p.id+'/reject',`Decline request #${p.id} for ${label}?`,null,p)}>Decline</button>
       </div>
@@ -115,7 +114,7 @@ export default function Activity({ board, refresh, saving, announce, onApproved 
       <p>History and undo for the project you’re viewing (#{board.projectId}). Client names are self-reported.</p>
       {!history.length && <p>No recorded changes yet.</p>}
       {history.map(h=><details className="entry" key={h.id}>
-        <summary>{names[h.operation]} · {h.before?.ideaId ? `#${h.before.ideaId} ${h.before.text}` : h.jobId ? '#'+h.jobId+' '+(h.after?.title||h.before?.title||'') : 'Selection'} <small>{h.actor} · {time(h.createdAt)}{h.requestId && ` · request #${h.requestId}`}</small></summary>
+        <summary>{names[h.operation]} · {h.before?.ideaId ? `#${h.before.ideaId} ${h.before.text}` : '#'+h.jobId+' '+(h.after?.title||h.before?.title||'')} <small>{h.actor} · {time(h.createdAt)}{h.requestId && ` · request #${h.requestId}`}</small></summary>
         <div className="compare">
           <div><b>Before</b>{h.before ? <Snapshot data={h.before}/> : '—'}</div>
           <div><b>After</b>{h.after ? <Snapshot data={h.after}/> : '—'}</div>

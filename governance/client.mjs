@@ -8,7 +8,7 @@ const stateDir = join(homedir(),'.xray-panel','sessions')
 export function classify(name) {
   const tool = name.toLowerCase()
   if (/^(?:mcp__xray[-_]panel__|xray_panel_)(?:list_gaps|add_gap|set_job_progress|get_job_activity|report_job_activity)$/.test(tool)) return 'panel'
-  if (/^(?:mcp__xray[-_]panel__|xray_panel_)(?:get_events|list_projects|list_jobs|get_selected_jobs|list_ideas|get_request|get_governance|check_execution|add_idea|create_job|edit_job|update_job_status|add_job_note|add_blocker|add_workaround|update_workaround|resolve_blocker|delete_job|clear_selection|create_project)$/.test(tool)) return 'panel'
+  if (/^(?:mcp__xray[-_]panel__|xray_panel_)(?:get_events|list_projects|list_jobs|list_ideas|get_request|get_governance|check_execution|add_idea|create_job|edit_job|update_job_status|add_job_note|add_blocker|add_workaround|update_workaround|resolve_blocker|delete_job|create_project)$/.test(tool)) return 'panel'
   if (/^(read|glob|grep|list|read_file|question)$/.test(tool)) return 'read'
   if (/^(edit|write|multiedit|patch|apply_patch|notebookedit)$/.test(tool)) return 'edit'
   if (/^(bash|shell|powershell|exec_command|shell_command)$/.test(tool)) return 'command'

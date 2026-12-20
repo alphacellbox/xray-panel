@@ -16,9 +16,9 @@ class GapService {
     @Value("${panel.gaps:true}") boolean enabled;
     private final JdbcTemplate db;
     private final ObjectMapper json;
-    private final SelectionService selection;
-    GapService(JdbcTemplate db,ObjectMapper json,SelectionService selection){
-        this.db=db;this.json=json;this.selection=selection;
+    private final BoardState boardState;
+    GapService(JdbcTemplate db,ObjectMapper json,BoardState boardState){
+        this.db=db;this.json=json;this.boardState=boardState;
     }
     static void check(boolean ok,String message){if(!ok)throw new IllegalArgumentException(message);}
     static String field(JsonNode a,String key){
@@ -118,7 +118,7 @@ class GapService {
             why=a.get("reason").asText();
         }
         save(project,job,s,why,actor,weights(project));
-        selection.alert(project,job,request,op,null);
+        boardState.alert(project,job,request,op,null);
     }
     void decide(long project,long job,long id,String decision,String reason,Long linked){
         check(Set.of("accepted","dropped","moved").contains(decision),"Unknown decision");
@@ -129,7 +129,7 @@ class GapService {
             if(linked!=null)item.put("linkedJobId",linked);
             s.remove("reported");
             save(project,job,s,"Gap #"+id+" "+decision+": "+reason,"Owner",weights(project));
-            selection.alert(project,job,null,"decide_gap",decision);return;
+            boardState.alert(project,job,null,"decide_gap",decision);return;
         }
         throw new IllegalArgumentException("Unknown or already decided gap");
     }
@@ -144,6 +144,6 @@ class GapService {
         if(weights(project).equals(w))return;
         db.update("update panel_projects set gap_weights=? where id=?",w.toString(),project);
         states(project).forEach((job,s)->{if(s.path("open").asInt()>0)save(project,job,s,"Penalty weights changed: "+w,"Owner",w);});
-        selection.alert(project,null,null,"gap_weights",null);
+        boardState.alert(project,null,null,"gap_weights",null);
     }
 }

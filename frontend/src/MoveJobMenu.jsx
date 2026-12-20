@@ -8,8 +8,7 @@ export default function MoveJobMenu({ move, board, action, setMove }) {
   const { job, trigger, revision } = move
   const groups = projectGroups(board.projects.filter(p => p.id !== job.projectId), board.folders)
   const approved = board.approvedJobs.includes(job.id)
-  const pending = board.pending.some(p => p.projectId === job.projectId &&
-    (p.args.id === job.id || (p.operation === 'clear_selection' && p.args.ids?.includes(job.id))))
+  const pending = board.pending.some(p => p.projectId === job.projectId && p.args.id === job.id)
 
   useLayoutEffect(() => {
     const element = menu.current

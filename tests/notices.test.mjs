@@ -31,7 +31,7 @@ test('a transfer names the receiving project and identifies the moved job',()=>{
   assert.equal(event.approvalId,null)
 })
 
-const job={id:13,title:'Sample',notes:[],status:'planned',selected:false}
+const job={id:13,title:'Sample',notes:[],status:'planned'}
 const board={projectId:1,jobs:[job],projects:[],ideas:[],pending:[]}
 test('initial load, unchanged polls and project switches do not replay data',()=>{
   assert.deepEqual(changes(undefined,board),[])
@@ -43,10 +43,13 @@ test('global approval shows its project once across dashboard switches',()=>{
   assert.match(changes(board,next)[0].detail,/Second \(#2\).*#9/)
   assert.equal(changes(next,{...next,projectId:2}).some(e=>e.approvalId),false)
 })
-test('job, note, approval and selection events are scoped',()=>{
-  const next={...board,jobs:[{...job,selected:true,status:'blocked',notes:[{id:'1',kind:'blocker'}]}],
+test('legacy selection flags do not produce notices',()=>{
+  assert.deepEqual(changes(board,{...board,jobs:[{...job,selected:true,selectedAt:'now'}]}),[])
+})
+test('job, note and approval events are scoped',()=>{
+  const next={...board,jobs:[{...job,status:'blocked',notes:[{id:'1',kind:'blocker'}]}],
     ideas:[{id:1,text:'idea'}],pending:[{id:4,operation:'create_job',args:{title:'new'}}]}
-  assert.deepEqual(changes(board,next).map(e=>e.tone),['waiting','idea','danger','danger','quiet'])
+  assert.deepEqual(changes(board,next).map(e=>e.tone),['waiting','idea','danger','danger'])
   const updated=structuredClone(next)
   updated.jobs[0].notes[0].resolvedAt='now'
   assert.equal(changes(next,updated)[0].title,'Blocker resolved')

@@ -15,21 +15,16 @@ import org.springframework.web.bind.annotation.*;
 public class McpController {
 
     @org.springframework.beans.factory.annotation.Autowired private Governance governance;
-    private final JobRepository repo;
     private final ObjectMapper om;
-
-    private final SelectionService selection;
     private final PanelService panel;
     private final java.util.Map<String,String> clients=java.util.Collections.synchronizedMap(
         new java.util.LinkedHashMap<>() {
             protected boolean removeEldestEntry(java.util.Map.Entry<String,String> e){return size()>512;}
         });
 
-    public McpController(JobRepository repo, ObjectMapper om, SelectionService selection,PanelService panel) {
+    public McpController(ObjectMapper om,PanelService panel) {
         this.panel=panel;
-        this.repo = repo;
         this.om = om;
-        this.selection = selection;
     }
 
     @GetMapping
@@ -97,7 +92,7 @@ public class McpController {
     private ObjectNode tool(ArrayNode arr, String name, String desc, String propsJson, String... required) {
         ObjectNode t = arr.addObject();
         t.put("name", name);
-        t.put("description", java.util.Set.of(JobActivity.REPORT,"get_job_activity","list_gaps","get_governance","check_execution","get_events","get_selected_jobs","list_jobs","get_request","list_projects","list_ideas").contains(name)
+        t.put("description", java.util.Set.of(JobActivity.REPORT,"get_job_activity","list_gaps","get_governance","check_execution","get_events","list_jobs","get_request","list_projects","list_ideas").contains(name)
             ?desc:desc+" Project permissions may apply this immediately (approved). Otherwise wait for owner approval. Never report pending as applied.");
         try {
             ObjectNode schema = t.putObject("inputSchema");
@@ -172,8 +167,6 @@ public class McpController {
                 "title", "plan");
         tool(a, "update_job_status", "Change a job's status (backlog, planned, paused, inprogress, blocked or done). Blocked requires an open blocker or falls back to inprogress. Done requires every open blocker to have its own partial or successful workaround.",
                 "{\"id\":{\"type\":\"integer\"},\"status\":" + st + "}", "id", "status");
-        tool(a, "get_selected_jobs", "Get the jobs the user ticked on the panel page right now. Returns selectionChangedAt (when the selection last changed), count, and the full jobs, each with selectedAt (when it was ticked).", "{}");
-        tool(a, "clear_selection", "Untick all jobs on the panel. Only call when the user asks.", "{}");
         tool(a, "delete_job", "Remove a job with undo history. Only call when the user explicitly tells you to delete that job.",
                 "{\"id\":{\"type\":\"integer\"}}", "id");
         tool(a, "edit_job", "Change a requested title or plan with the planRevision from get_job_activity or list_jobs → activity. Refresh on conflict. Directly edit Planned jobs without starting them. Status stays unchanged and prior execution approval is revoked. Legacy edits without a revision require owner review.",
@@ -230,7 +223,6 @@ public class McpController {
                     yield panel.ideas(project,a.path("archived").asBoolean()?"archived":"active");
                 }
                 case "list_jobs" -> panel.listJobs(project,a.hasNonNull("status")?Job.Status.parse(a.get("status").asText()):null);
-                case "get_selected_jobs" -> panel.selectedJobs(project);
                 case "get_request" -> panel.request(PanelService.number(a,"id"));
                 default -> panel.propose(name,a,actor);
             };

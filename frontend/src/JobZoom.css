@@ -1,0 +1,56 @@
+html:has(.job-zoom[open]) { overflow:hidden; scrollbar-gutter:stable; }
+.job-zoom {
+  --c:#86b9ff;
+  --edge:clamp(6px, 1.7vmin, 22px);
+  --space:clamp(12px, 2.2vw, 36px);
+  width:calc(100% - 2 * var(--edge)); height:calc(100dvh - 2 * var(--edge));
+  max-width:none; max-height:none; padding:0; margin:auto;
+  border:1px solid #3c5070; border-radius:18px; color:#e2ebfc; background:#0c1320;
+  box-shadow:0 24px 90px #0009; overflow:auto; overscroll-behavior:contain;
+  font-size:clamp(1rem, .85rem + .28vw, 1.25rem); line-height:1.6;
+  overflow-wrap:anywhere; scroll-padding-block:5rem 1rem;
+}
+.job-zoom::backdrop { background:#020610ce; }
+.job-zoom[data-status=inprogress] { --c:#ffb361; }
+.job-zoom[data-status=done] { --c:var(--done); }
+.job-zoom[data-status=blocked] { --c:#ff92a4; }
+.job-zoom[data-status=paused] { --c:#c4a4ff; }
+.job-zoom[data-status=backlog] { --c:#68d9cb; }
+.job-zoom__bar {
+  position:sticky; top:0; z-index:1; display:flex; gap:12px; align-items:center;
+  padding:10px var(--space); border-bottom:1px solid #2a3a53; background:#121e31;
+}
+.job-zoom__status { font-weight:600; color:var(--c); text-transform:capitalize; }
+.job-zoom__status::before { content:''; display:inline-block; width:.5em; height:.5em; margin-right:.45em; border-radius:50%; background:currentColor; vertical-align:.1em; }
+.job-zoom__bar button.ghost { display:flex; align-items:center; gap:6px; margin-left:auto; flex:none; color:white; border-color:#567199; }
+.job-zoom__body { padding:var(--space); }
+.job-zoom__body:focus-visible { outline-offset:-4px; }
+.job-zoom h2 { margin:0; font-size:clamp(1.4rem, 2.2vw, 2.4rem); line-height:1.25; white-space:pre-wrap; }
+.job-zoom .job-zoom__actions { margin-block:14px var(--space); }
+.job-zoom .job-controls { padding:0; margin:0; border:0; }
+.job-zoom .park-job { color:#86e3d6; }
+.job-zoom button.ghost, .job-zoom .problem-head select { font-size:.94em; padding:7px 13px; min-height:38px; max-width:100%; }
+.job-zoom__columns { display:grid; grid-template-columns:minmax(0, 1.25fr) minmax(0, 1fr); gap:var(--space); align-items:start; }
+.job-zoom__columns > div { min-width:0; display:grid; grid-template-columns:minmax(0, 1fr); gap:var(--space); }
+.job-zoom section { padding:clamp(12px, 1.6vw, 26px); border:1px solid #28384e; background:#121c2c; border-radius:14px; }
+.job-zoom h3 { margin:0 0 .6em; font-size:1.1em; color:#f8faff; }
+.job-zoom :is(.job-card__detail-text,.job-card__empty,.job-card__notes p,.job-progress,.entry,.work-summary,.work-details,.work-details summary,.problem,.problem-head,.resolution) {
+  font-size:inherit; line-height:inherit; color:inherit;
+}
+.job-zoom :is(.work-summary>div,.work-warning,.job-card__note-kind,small,time,.work-summary time) { font-size:max(.875rem, .86em); }
+.job-zoom :is(small,time) { color:#aebfd9; }
+.job-zoom :is(.job-card__detail-text,.job-card__notes p) { max-width:88ch; }
+.job-zoom .job-card__notes { grid-template-columns:minmax(0,1fr); gap:14px; margin-block:10px; }
+.job-zoom .job-card__note-head { flex-wrap:wrap; }
+.job-zoom .problem .resolution { color:#65e6ae; }
+.job-zoom .work-details summary { color:#bad5ff; font-weight:600; padding:10px 0; }
+.job-zoom .work-details details { margin-top:12px; border-top:1px solid #31435b; }
+.job-zoom .work-details details>div { padding-left:14px; margin-bottom:18px; }
+.job-zoom .work-editor textarea { min-height:28dvh; }
+.job-zoom textarea { max-width:100%; resize:vertical; }
+.job-zoom :is(button,select,textarea) { overflow-wrap:anywhere; }
+@media(max-width:900px) {
+  .job-zoom__columns { grid-template-columns:minmax(0, 1fr); }
+  .job-zoom__bar { font-size:.95rem; gap:8px; }
+  .job-zoom__bar button.ghost { padding-inline:10px; }
+}

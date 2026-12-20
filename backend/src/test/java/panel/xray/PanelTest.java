@@ -33,7 +33,7 @@ class PanelTest {
     @Autowired MockMvc mvc;
     @Autowired ObjectMapper mapper;
     @Autowired JdbcTemplate db;
-    @Autowired SelectionService selection;
+    @Autowired BoardState state;
     @Autowired PanelService panel;
     @Autowired GapService gaps;
     private String session;
@@ -66,7 +66,7 @@ class PanelTest {
     JsonNode call(String tool,Object args) throws Exception {
         var scoped=(com.fasterxml.jackson.databind.node.ObjectNode)mapper.valueToTree(args);
         if(!scoped.has("projectId") && !List.of("list_projects","get_request").contains(tool))
-            scoped.put("projectId",selection.active());
+            scoped.put("projectId",state.active());
         return rawCall(tool,scoped,false);
     }
     JsonNode rawCall(String tool,Object args,boolean error) throws Exception {
@@ -83,11 +83,9 @@ class PanelTest {
     @Test void backgroundProjectsUseOwnPermissionsAndReports() throws Exception {
         assertTrue(rawCall("list_jobs",Map.of(),true).asText().contains("projectId"));
         assertTrue(rawCall("create_job",Map.of("title","Oops","plan","Test"),true).asText().contains("projectId"));
-        panel.permissions(1,panel.permissionRevision(1),List.of("add_job_note","clear_selection"),true);
-        long selected=create();
-        selection.set(1L,List.of(selected),selection.version(1));
+        panel.permissions(1,panel.permissionRevision(1),List.of("add_job_note"),true);
         panel.switchTo(1L,null,"Second");
-        long other=selection.active();
+        long other=state.active();
         long cursor=(Long)panel.board(null).get("alertCursor");
         long job=call("create_job",Map.of("projectId",1,"title","Background","plan","Test","status","inprogress")).get("jobId").asLong();
         assertTrue(allowed(1,job));
@@ -97,11 +95,9 @@ class PanelTest {
         rawCall("add_job_note",Map.of("projectId",other,"id",job,"kind","discovery","text","Wrong"),true);
         assertTrue(call("list_jobs",Map.of("projectId",other)).isEmpty());
         assertEquals("Scoped",call("list_jobs",Map.of("projectId",1)).at("/0/notes/0/text").asText());
-        assertEquals("approved",call("clear_selection",Map.of("projectId",1)).path("status").asText());
-        assertTrue(selection.ids(1).isEmpty());
-        assertEquals(other,selection.active());
+        assertEquals(other,state.active());
         var alerts=panel.alerts(cursor);
-        assertEquals(List.of("create_job","add_job_note","selection"),alerts.stream().map(r->r.get("operation")).toList());
+        assertEquals(List.of("create_job","add_job_note"),alerts.stream().map(r->r.get("operation")).toList());
         assertTrue(alerts.stream().allMatch(r->Long.valueOf(1).equals(r.get("projectId")) && "Default Project".equals(r.get("projectName"))));
         assertEquals("discovery",alerts.get(1).get("detail"));
         assertFalse(mapper.writeValueAsString(alerts).contains("Scoped"));
@@ -126,7 +122,7 @@ class PanelTest {
             .andReturn().getResponse().getStatus();
     }
     com.fasterxml.jackson.databind.node.ObjectNode projectAction(String action,long target,String name) {
-        return mapper.createObjectNode().put("projectId",selection.active()).put("revision",selection.revision())
+        return mapper.createObjectNode().put("projectId",state.active()).put("revision",state.revision())
             .put("targetProjectId",target).put("action",action).put("confirmName",name);
     }
     long apply(String op,Object args)throws Exception {
@@ -143,7 +139,7 @@ class PanelTest {
         return apply("create_job",Map.of("title","Work","plan","Original scope","status","inprogress"));
     }
     private ObjectNode report(long job)throws Exception{
-        return mapper.createObjectNode().put("projectId",selection.active()).put("id",job).put("kind","step")
+        return mapper.createObjectNode().put("projectId",state.active()).put("id",job).put("kind","step")
             .put("revision",activity(job).path("revision").asLong()).put("eventId",UUID.randomUUID().toString())
             .put("step","Reviewing rows").put("next","Check totals");
     }
@@ -239,7 +235,7 @@ class PanelTest {
         var pending=propose("edit_job",Map.of("id",job,"plan","Earlier proposal","planRevision",before));
         var pendingStep=legacyPendingReport(report(job));
         var staleDone=propose("update_job_status",Map.of("id",job,"status","done","gaps",List.of(),"verify","Original tests","discoveries","None"));
-        var correction=Map.of("projectId",1,"action","edit_job","planRevision",before,"revision",selection.revision(),"plan","Narrowed by owner");
+        var correction=Map.of("projectId",1,"action","edit_job","planRevision",before,"revision",state.revision(),"plan","Narrowed by owner");
         assertEquals(200,owner("jobs/"+job+"/action",correction));
         assertEquals(409,owner("jobs/"+job+"/action",correction));
         assertFalse(allowed(1,job));
@@ -279,9 +275,9 @@ class PanelTest {
         long job=activeFixture();
         var held=report(job);
         long id=legacyPendingReport(held);
-        long revision=selection.revision();
+        long revision=state.revision();
         assertEquals(id,propose(JobActivity.REPORT,held));
-        assertEquals(revision,selection.revision());
+        assertEquals(revision,state.revision());
         expectEvent(job,"start");
         assertEquals(200,browser("requests/"+id+"/reject"));
         assertEquals("rejected",call(JobActivity.REPORT,held).get("status").asText());
@@ -300,7 +296,7 @@ class PanelTest {
         expectEvent(job,"step");
         var after=report(job);
         var paused=legacyPendingReport(after);
-        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.valueToTree(Map.of("status","paused")));
+        panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.valueToTree(Map.of("status","paused")));
         assertEquals(409,browser("requests/"+paused+"/approve"));
         rawCall(JobActivity.REPORT,report(job),true);
         assertFalse(allowed(1,job));
@@ -322,7 +318,7 @@ class PanelTest {
         String originalSource=saved.at("/events/0/source").asText();
         assertTrue(originalSource.matches("MCP · [a-f0-9]{16}"));
         assertFalse(saved.toString().contains(session));
-        long version=selection.revision();
+        long version=state.revision();
         mvc.perform(delete("/mcp").header("Mcp-Session-Id",session));
         var body=mapper.writeValueAsBytes(Map.of("method","tools/call","id",1,"params",Map.of("name",JobActivity.REPORT,"arguments",old)));
         assertEquals(404,mvc.perform(post("/mcp").header("Mcp-Session-Id",session).contentType("application/json")
@@ -332,7 +328,7 @@ class PanelTest {
         session=connect();
         assertEquals(saved,activity(job));
         assertEquals(request.get("requestId"),call(JobActivity.REPORT,first).get("requestId"));
-        assertEquals(version,selection.revision());
+        assertEquals(version,state.revision());
         rawCall(JobActivity.REPORT,first.deepCopy().put("next","Different"),true);
         assertTrue(rawCall(JobActivity.REPORT,old,true).asText().contains("Outdated"));
         rawCall("set_job_progress",Map.of("projectId",1,"id",job,"percent",19,"reason","Stale","counted","19/100","revision",old.path("revision")),true);
@@ -343,8 +339,10 @@ class PanelTest {
         assertEquals(originalSource,now.at("/events/1/source").asText());
         assertEquals(3,now.path("events").size());
         assertTrue(allowed(1,job));
-        selection.set(1L,List.of(job),selection.version(1));
-        assertEquals(now.get("current"),call("get_selected_jobs",Map.of()).at("/jobs/0/activity"));
+        // Compare both clients' JSON, including the full activity history in the large view.
+        var details=mvc.perform(get("/api/jobs/"+job+"/activity?projectId=1")).andReturn().getResponse();
+        assertEquals(200,details.getStatus());
+        assertEquals(now,mapper.readTree(details.getContentAsByteArray()));
         assertEquals(now.get("current"),call("list_jobs",Map.of()).at("/0/activity"));
     }
 
@@ -400,7 +398,7 @@ class PanelTest {
         expectEvent(id,"resume");
         rawCall(JobActivity.REPORT,late,true);
         var delayed=report(id);
-        assertEquals(200,owner("governance",Map.of("projectId",1,"revokeJob",id,"version",selection.revision())));
+        assertEquals(200,owner("governance",Map.of("projectId",1,"revokeJob",id,"version",state.revision())));
         expectEvent(id,"revoke");
         rawCall(JobActivity.REPORT,delayed,true);
         apply("update_job_status",Map.of("id",id,"status","inprogress"));
@@ -518,14 +516,14 @@ class PanelTest {
         long job=activeFixture();
         var initial=activity(job).get("plan");
         panel.switchTo(1L,null,"Peer");
-        long peer=selection.active();
+        long peer=state.active();
         panel.switchTo(peer,1L,null);
-        panel.ownerAction(1,job,selection.revision(),"move_job",transferTo(peer));
+        panel.ownerAction(1,job,state.revision(),"move_job",transferTo(peer));
         panel.switchTo(1L,peer,null);
         apply("edit_job",Map.of("id",job,"plan","Intermediate peer plan"));
         apply("edit_job",Map.of("id",job,"plan","Approved on return"));
         assertEquals(3,activity(job).get("plans").size());
-        panel.ownerAction(peer,job,selection.revision(),"move_job",transferTo(1));
+        panel.ownerAction(peer,job,state.revision(),"move_job",transferTo(1));
         panel.switchTo(peer,1L,null);
         apply("edit_job",Map.of("id",job,"plan","Local revision"));
         var visible=activity(job);
@@ -551,7 +549,7 @@ class PanelTest {
         assertEquals(0,db.queryForObject("select count(*) from panel_requests where operation='report_job_activity'",Integer.class));
         var report=report(job);
         panel.switchTo(1L,null,"Elsewhere");
-        var other=selection.active();
+        var other=state.active();
         rawCall("get_job_activity",Map.of("projectId",other,"id",job),true);
         rawCall(JobActivity.REPORT,report.deepCopy().put("projectId",other),true);
         assertEquals(409,mvc.perform(get("/api/jobs/"+job+"/activity?projectId=1")).andReturn().getResponse().getStatus());
@@ -559,7 +557,7 @@ class PanelTest {
         assertEquals("approved",call(JobActivity.REPORT,report).path("status").asText());
         assertTrue(mapper.valueToTree(panel.board(null)).path("activity").isEmpty());
         panel.switchTo(other,1L,null);
-        panel.ownerAction(1,job,selection.revision(),"move_job",mapper.valueToTree(Map.of("targetProjectId",other)));
+        panel.ownerAction(1,job,state.revision(),"move_job",mapper.valueToTree(Map.of("targetProjectId",other)));
         rawCall(JobActivity.REPORT,report,true);
         rawCall("get_job_activity",Map.of("projectId",1,"id",job),true);
         var moved=call("get_job_activity",Map.of("projectId",other,"id",job));
@@ -567,12 +565,12 @@ class PanelTest {
         assertEquals("move",moved.at("/current/kind").asText());
         assertFalse(allowed(other,job));
         panel.switchTo(1L,other,null);
-        panel.ownerAction(other,job,selection.revision(),"archive_job",mapper.createObjectNode());
+        panel.ownerAction(other,job,state.revision(),"archive_job",mapper.createObjectNode());
         expectEvent(job,"archive");
         rawCall(JobActivity.REPORT,report(job),true);
-        panel.ownerAction(other,job,selection.revision(),"restore_job",mapper.createObjectNode());
+        panel.ownerAction(other,job,state.revision(),"restore_job",mapper.createObjectNode());
         expectEvent(job,"restore");
-        panel.ownerAction(other,job,selection.revision(),"purge_job",mapper.valueToTree(Map.of("confirmTitle","Work")));
+        panel.ownerAction(other,job,state.revision(),"purge_job",mapper.valueToTree(Map.of("confirmTitle","Work")));
         assertEquals(0,db.queryForObject("select count(*) from panel_job_activity where job_id=?",Integer.class,job));
     }
 
@@ -602,9 +600,9 @@ class PanelTest {
         assertEquals("approved",call("edit_job",Map.of("id",job,"plan","Plan only","planRevision",activity(job).get("planRevision"))).get("status").asText());
         assertPlanned(job,"Revised","Plan only");
         panel.switchTo(1L,null,"Other");
-        rawCall("edit_job",Map.of("projectId",selection.active(),"id",job,"title","Wrong project"),true);
+        rawCall("edit_job",Map.of("projectId",state.active(),"id",job,"title","Wrong project"),true);
         assertPlanned(job,"Revised","Plan only");
-        panel.switchTo(selection.active(),1L,null);
+        panel.switchTo(state.active(),1L,null);
         apply("update_job_status",Map.of("projectId",1,"id",job,"status","inprogress"));
         assertTrue(allowed(1,job));
         assertEquals("approved",call("edit_job",Map.of("projectId",1,"id",job,"title","New scope","planRevision",activity(job).get("planRevision"))).get("status").asText());
@@ -624,6 +622,11 @@ class PanelTest {
     void syntheticActivityBrowser(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
         browserFixture(port,"activity");
     }
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PANEL_BROWSER_TEST",matches="1")
+    void syntheticZoomBrowser(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
+        browserFixture(port,"zoom");
+    }
     private void browserFixture(int port,String mode)throws Exception{
         var log=java.nio.file.Files.createTempFile("panel-browser-", ".log");
         var process=new ProcessBuilder("python","-B","-u","-X","utf8","../tests/browser.py",String.valueOf(port),mode)
@@ -641,9 +644,9 @@ class PanelTest {
         var uuid=UUID.randomUUID().toString();
         long job=apply("create_job",Map.of("projectId",1,"title","Fixture","plan","Native check","status","inprogress"));
         claudeWrite(port,uuid,job,"allow");
-        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
+        panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
         claudeWrite(port,uuid,job,"deny");
-        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","inprogress"));
+        panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.createObjectNode().put("status","inprogress"));
         claudeWrite(port,uuid,job,"allow");
         claudeWrite(port,uuid,job,"offline");
         apply("edit_job",Map.of("id",job,"plan","Changed scope"));
@@ -680,11 +683,11 @@ class PanelTest {
         assertTrue((Boolean)panel.history(null,null).getFirst().get("canUndo"));
         assertThrows(IllegalArgumentException.class,()->panel.propose("purge_idea",mapper.valueToTree(args),"test"));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
-            ()->panel.ownerIdea(1,id,selection.revision(),"purge_idea",mapper.createObjectNode().put("confirmText","Wrong")));
+            ()->panel.ownerIdea(1,id,state.revision(),"purge_idea",mapper.createObjectNode().put("confirmText","Wrong")));
         panel.switchTo(1L,null,"Elsewhere");
         assertThrows(IllegalArgumentException.class,()->panel.propose("delete_idea",mapper.valueToTree(Map.of("id",id)),"test"));
         assertEquals(409,browser("history/"+deleted+"/undo"));
-        panel.switchTo(selection.active(),1L,null);
+        panel.switchTo(state.active(),1L,null);
         undo();
         assertEquals(id,call("list_ideas",Map.of()).at("/0/id").asLong());
         assertEquals(409,browser("history/"+deleted+"/undo"));
@@ -696,7 +699,7 @@ class PanelTest {
         assertTrue(head.get("events").isEmpty());
         long cursor=head.get("cursor").asLong();
         assertTrue(cursor>0);
-        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
+        panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
         undo();
         apply("update_job_status",Map.of("id",job,"status","inprogress"));
         long rejected=propose("delete_job",Map.of("id",job));
@@ -721,22 +724,20 @@ class PanelTest {
     @Test void archiveRestoreAndPurgeAreScopedAndPermanent() throws Exception {
         long id=create(),other=create();
         apply("add_job_note",Map.of("id",id,"kind","discovery","text","Keep me"));
-        selection.set(1L,List.of(id,other),selection.version(1));
         long pending=propose("delete_job",Map.of("id",id));
         var empty=mapper.createObjectNode();
-        long old=selection.revision();
+        long old=state.revision();
         panel.ownerAction(1,id,old,"archive_job",empty);
         assertEquals("rejected",panel.request(pending).get("state"));
-        assertEquals(List.of(other),selection.ids(1));
-        assertThrows(org.springframework.web.server.ResponseStatusException.class,
-            ()->selection.set(1L,List.of(id),selection.version(1)));
+        assertEquals(other,call("list_jobs",Map.of()).at("/0/id").asLong());
+        assertEquals(id,mapper.valueToTree(panel.board(null)).at("/archived/0/id").asLong());
         assertThrows(IllegalArgumentException.class,()->panel.propose("delete_job",mapper.valueToTree(Map.of("id",id)),"test"));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
             ()->panel.ownerAction(1,id,old,"restore_job",empty));
-        panel.ownerAction(1,id,selection.revision(),"restore_job",empty);
+        panel.ownerAction(1,id,state.revision(),"restore_job",empty);
         assertEquals("Keep me",call("list_jobs",Map.of()).at("/1/notes/0/text").asText());
-        assertThrows(IllegalArgumentException.class,()->panel.ownerAction(1,id,selection.revision(),"purge_job",empty));
-        panel.ownerAction(1,id,selection.revision(),"purge_job",empty.put("confirmTitle","Fixture"));
+        assertThrows(IllegalArgumentException.class,()->panel.ownerAction(1,id,state.revision(),"purge_job",empty));
+        panel.ownerAction(1,id,state.revision(),"purge_job",empty.put("confirmTitle","Fixture"));
         for(String table:List.of("panel_history","panel_requests","panel_events"))
             assertEquals(0,db.queryForObject("select count(*) from "+table+" where job_id=?",Integer.class,id));
         assertEquals(other,call("list_jobs",Map.of()).at("/0/id").asLong());
@@ -749,7 +750,7 @@ class PanelTest {
     }
     @Test void consecutiveProjectsWithAndWithoutAutoMode() throws Exception {
         for(boolean auto:List.of(false,true)) {
-            long project=selection.active();
+            long project=state.active();
             panel.permissions(project,panel.permissionRevision(project),List.of("create_job","update_job_status"),auto);
             var start=Map.of("projectId",project,"status","inprogress","title","First","plan","Test");
             long first=auto?call("create_job",start).get("jobId").asLong():apply("create_job",start);
@@ -758,7 +759,7 @@ class PanelTest {
             assertEquals("approved",call("update_job_status",done).get("status").asText());
             assertFalse(allowed(project,first));
             panel.switchTo(project,null,"Other "+auto);
-            long second=selection.active(), target=create();
+            long second=state.active(), target=create();
             assertEquals(false,panel.board(null).get("autoMode"));
             assertFalse(mapper.valueToTree(panel.board(null)).at("/governance").has("bindings"));
             var move=Map.of("projectId",second,"id",target,"status","inprogress");
@@ -775,7 +776,7 @@ class PanelTest {
             panel.switchTo(second,project,null);
             assertTrue(allowed(second,target));
             panel.switchTo(project,second,null);
-            panel.ownerAction(second,target,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
+            panel.ownerAction(second,target,state.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
             assertFalse(allowed(second,target));
             apply("update_job_status",move);
             assertTrue(allowed(second,target));
@@ -787,7 +788,7 @@ class PanelTest {
         var start=Map.of("projectId",1,"id",job,"status","inprogress");
         apply("update_job_status",start);
         long stale=propose("update_job_status",start);
-        governance.save(mapper.createObjectNode().put("projectId",1).put("version",selection.revision()).put("revokeJob",job));
+        governance.save(mapper.createObjectNode().put("projectId",1).put("version",state.revision()).put("revokeJob",job));
         assertEquals(409,browser("requests/"+stale+"/approve"));
         assertFalse(allowed(1,job));
         panel.permissions(1,panel.permissionRevision(1),List.of(),true);
@@ -844,13 +845,13 @@ class PanelTest {
         assertTrue(allowed(1,job));
         assertEquals("Global\nProject",mapper.valueToTree(governance.check(1,job,"edit")).at("/rules/instructions").asText());
         assertEquals("Global",governance.policy(null).path("instructions").asText());
-        panel.switchTo(selection.active(),1L,null);
+        panel.switchTo(state.active(),1L,null);
         apply("update_job_status",Map.of("id",job,"status","paused"));
         assertFalse(allowed(1,job));
         undo();
         assertFalse(allowed(1,job));
         apply("update_job_status",Map.of("id",job,"status","inprogress"));
-        panel.ownerAction(1,job,selection.revision(),"archive_job",mapper.createObjectNode());
+        panel.ownerAction(1,job,state.revision(),"archive_job",mapper.createObjectNode());
         assertFalse(allowed(1,job));
     }
     @Test void completionEvidence() throws Exception {
@@ -874,7 +875,7 @@ class PanelTest {
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 ()->panel.permissions(1,original,List.of()));
         panel.switchTo(1L,null,"Separated");
-        assertEquals(0L,panel.permissionRevision(selection.active()));
+        assertEquals(0L,panel.permissionRevision(state.active()));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 ()->panel.permissions(1,original+1,List.of()));
     }
@@ -893,7 +894,7 @@ class PanelTest {
         panel.switchTo(1L,null,"Other");
         assertEquals("approved",call("add_idea",Map.of("text","Outside","projectId",1)).path("status").asText());
         propose("add_idea",Map.of("text","Other"));
-        panel.switchTo(selection.active(),1L,null);
+        panel.switchTo(state.active(),1L,null);
         assertEquals("approved",call("add_idea",Map.of("text","Direct")).path("status").asText());
         panel.permissions(1,panel.permissionRevision(1),List.of());
         propose("add_idea",Map.of("text","After"));
@@ -929,24 +930,100 @@ class PanelTest {
         assertEquals("inprogress",call("list_jobs",Map.of("status","running")).at("/0/status").asText());
     }
 
-    @Test void deletingSelectedChangesTimestampAndUndoRestores() throws Exception {
+    @Test void retiredJobSelectionIsAbsentFromBoardToolsAndWrites() throws Exception {
         long job=create();
-        selection.set(1L,List.of(job),selection.version(1L));
-        var before=call("get_selected_jobs",Map.of());
+        var board=mapper.valueToTree(panel.board(null));
+        assertFalse(board.has("version"));
+        assertFalse(board.toString().contains("clear_selection"));
+        for(var item:List.of(board.at("/jobs/0"),call("list_jobs",Map.of()).get(0))){
+            assertEquals(job,item.get("id").longValue());
+            assertFalse(item.has("selected") || item.has("selectedAt"));
+        }
+        var response=mvc.perform(post("/mcp").header("Mcp-Session-Id",session).contentType("application/json")
+            .content("{\"method\":\"tools/list\",\"id\":1}")).andReturn().getResponse();
+        var tools=mapper.readTree(response.getContentAsByteArray()).at("/result/tools");
+        assertTrue(tools.toString().contains("list_jobs"));
+        for(String op:List.of("clear_selection","get_selected_jobs")){
+            assertFalse(tools.toString().contains(op));
+            rawCall(op,Map.of("projectId",1),true);
+        }
+        assertThrows(IllegalArgumentException.class,()->panel.permissions(1,panel.permissionRevision(1),List.of("clear_selection")));
+        assertEquals(404,mvc.perform(get("/api/selection")).andReturn().getResponse().getStatus());
+        int status=mvc.perform(put("/api/selection").header("Origin","http://localhost:5173")
+            .header("X-Panel-Action","panel").contentType("application/json")
+            .content(mapper.writeValueAsBytes(Map.of("ids",List.of(job),"version",0,"projectId",1))))
+            .andReturn().getResponse().getStatus();
+        assertTrue(Set.of(403,404,405).contains(status));
+        assertEquals(board,mapper.valueToTree(panel.board(null)));
+    }
+
+    @Test @org.springframework.transaction.annotation.Transactional
+    void oldHistoryRemainsReadableAndOnlyJobEditsCanBeReplayed() throws Exception {
+        // Boot normally uses a fresh connection. Do not reuse cached result shapes across test DDL.
+        db.execute("deallocate all");
+        db.execute("alter table panel_history add column selection_version bigint not null default 17");
+        db.execute("alter table panel_history alter column selection_version drop default");
+        db.execute("alter table panel_state add column selection_version bigint not null default 17");
+        db.execute("alter table panel_state alter column selection_version drop default");
+        db.execute("alter table jobs add column selected boolean not null default false, add column selected_at timestamptz");
+        db.execute("alter table panel_projects add column selection_version bigint not null default 0");
+        db.update("update panel_projects set ai_actions='[\"clear_selection\",\"add_job_note\"]' where id=1");
+        var sql=new org.springframework.core.io.ClassPathResource("schema.sql");
+        db.execute((org.springframework.jdbc.core.ConnectionCallback<Void>)c->{
+            org.springframework.jdbc.datasource.init.ScriptUtils.executeSqlScript(c,sql);
+            return null;
+        });
+        panel.repairBlockedJobs();
+        panel.repairBlockedJobs();
+        long job=create();
         apply("delete_job",Map.of("id",job));
-        var after=call("get_selected_jobs",Map.of());
-        assertEquals(0,after.get("count").asInt());
-        assertNotEquals(before.get("selectionChangedAt"),after.get("selectionChangedAt"));
+        long deletion=latest();
+        db.update("update panel_history set before_data=(before_data::jsonb || '{\"selected\":true,\"selectedAt\":null}'::jsonb)::text where id=?",deletion);
+        long old=db.queryForObject("insert into panel_history(actor,operation,before_data,after_data,selection_version) values('old','clear_selection','[1]','[]',17) returning id",Long.class);
+        assertEquals(deletion,latest());
+        assertFalse(panel.history(null,1L).toString().contains("selected"));
         undo();
-        assertEquals(List.of(job),selection.ids(1L));
-        apply("clear_selection",Map.of());
-        assertTrue(selection.ids(1L).isEmpty());
-        undo();
-        assertEquals(List.of(job),selection.ids(1L));
+        assertEquals(job,call("list_jobs",Map.of()).at("/0/id").longValue());
+        assertTrue(db.queryForObject("select before_data::jsonb->>'selected'='true' from panel_history where id=?",Boolean.class,deletion));
+        assertEquals(17,db.queryForObject("select selection_version from panel_history where id=?",Integer.class,old));
+        assertEquals(List.of("add_job_note"),panel.board(null).get("aiActions"));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->panel.undo(old));
+        db.execute("deallocate all");
+    }
+
+    @Test void retiredPendingActionsCanOnlyBeDeclined() throws Exception {
+        long cursor=(Long)panel.board(null).get("alertCursor");
+        long request=db.queryForObject("insert into panel_requests(actor,operation,args,base) values('old','clear_selection','{\"ids\":[1]}',1) returning id",Long.class);
+        db.update("insert into panel_alerts(project_id,operation) values(1,'selection'),(1,'clear_selection')");
+        assertTrue(panel.alerts(cursor).isEmpty());
+        assertEquals(cursor,panel.board(null).get("alertCursor"));
+        assertEquals("retired",panel.request(request).get("operation"));
+        var pending=mapper.valueToTree(panel.board(null)).at("/pending/0");
+        assertEquals("retired",pending.path("operation").asText());
+        assertTrue(pending.get("args").isEmpty());
+        assertEquals(409,browser("requests/"+request+"/approve"));
+        assertEquals(200,browser("requests/"+request+"/reject"));
+        assertEquals("rejected",panel.request(request).get("state"));
+        var alerts=panel.alerts(cursor);
+        assertEquals(1,alerts.size());
+        assertEquals("rejected",alerts.getFirst().get("operation"));
+        assertEquals("retired",alerts.getFirst().get("detail"));
+        assertTrue(panel.history(null,1L).isEmpty());
+    }
+
+    @Test void retiredActionsStayOutOfReplayedEventsWithoutChangingStoredHistory() {
+        db.update("insert into panel_events(project_id,payload) values(1,?),(1,?)",
+            "{\"type\":\"permissions\",\"actions\":[\"add_job_note\",\"clear_selection\",\"add_blocker\"]}",
+            "{\"type\":\"decision\",\"operation\":\"clear_selection\",\"decision\":\"rejected\"}");
+        var events=mapper.valueToTree(panel.events(1L,0L));
+        assertEquals(mapper.valueToTree(List.of("add_job_note","add_blocker")),events.at("/events/0/payload/actions"));
+        assertEquals("retired",events.at("/events/1/payload/operation").asText());
+        assertEquals(2,db.queryForObject("select count(*) from panel_events where payload like '%clear_selection%'",Integer.class));
+        assertTrue(mapper.valueToTree(panel.events(1L,events.path("cursor").asLong())).path("events").isEmpty());
     }
 
     @Test void unchangedBoardSendsNoBodyAndStaleTabLoses() throws Exception {
-        long a=create(),b=create(),version=selection.version(1L);
+        long a=create(),b=create(),version=state.revision();
         var board=panel.board(null);
         var response=mvc.perform(get("/api/board?since="+board.get("revision"))).andReturn().getResponse();
         assertEquals(204,response.getStatus());
@@ -956,16 +1033,15 @@ class PanelTest {
             var actions=new ArrayList<Future<Integer>>();
             for(long id:List.of(a,b))actions.add(pool.submit(()->{
                 gate.await();
-                return mvc.perform(put("/api/selection").header("Origin","http://localhost:5173")
-                    .header("X-Panel-Action","panel").contentType("application/json")
-                    .content(mapper.writeValueAsBytes(Map.of("ids",List.of(id),"version",version,"projectId",1))))
-                    .andReturn().getResponse().getStatus();
+                return owner("jobs/"+id+"/action",Map.of("action","update_job_status","status","paused","revision",version,"projectId",1));
             }));
             gate.countDown();
             assertEquals(Set.of(200,409),Set.of(actions.get(0).get(),actions.get(1).get()));
         }
-        assertEquals(1,selection.ids(1L).size());
-        assertEquals(version+1,selection.version(1L));
+        assertEquals(1,call("list_jobs",Map.of("status","paused")).size());
+        // The winning status write queues and approves one request, advancing the board twice.
+        assertEquals(version+2,state.revision());
+        assertEquals(1,db.queryForObject("select count(*) from panel_history where operation='update_job_status'",Integer.class));
         assertNotNull(panel.board((Long)board.get("revision")));
     }
 
@@ -973,14 +1049,13 @@ class PanelTest {
         db.update("insert into jobs(title,plan,status,created_at,updated_at) select 'j','p','planned',now(),now() from generate_series(1,1005)");
         var ids=db.queryForList("select id from jobs order by id desc",Long.class);
         assertEquals(1005,ids.size());
-        assertEquals(ids,selection.set(1L,ids,selection.version(1L)).get("ids"));
-        assertEquals(List.of(),selection.set(1L,List.of(),selection.version(1L)).get("ids"));
+        assertEquals(ids,((List<?>)panel.board(null).get("jobs")).stream().map(j->((Job)j).getId()).toList());
     }
 
     @Test void backlogStopsExecution() throws Exception {
         long id=apply("create_job",Map.of("projectId",1,"title","Active","plan","Example","status","inprogress"));
         assertTrue(allowed(1,id));
-        panel.ownerAction(1,id,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","backlog"));
+        panel.ownerAction(1,id,state.revision(),"update_job_status",mapper.createObjectNode().put("status","backlog"));
         assertFalse(allowed(1,id));
     }
 
@@ -1025,7 +1100,7 @@ class PanelTest {
         statusMigration.run(null);
         statusMigration.run(null);
         apply("add_blocker",Map.of("id",id,"text","Needs file"));
-        long revision=selection.revision();
+        long revision=state.revision();
         var fields=mapper.createObjectNode().put("status","blocked");
         panel.ownerAction(1,id,revision,"update_job_status",fields);
         assertEquals(id,call("list_jobs",Map.of("status","blocked")).at("/0/id").asLong());
@@ -1087,9 +1162,9 @@ class PanelTest {
         var notes=call("list_jobs",Map.of()).at("/0/notes");
         db.update("update jobs set status='blocked' where id=?",id);
         statusMigration.run(null);
-        long revision=selection.revision();
+        long revision=state.revision();
         statusMigration.run(null);
-        assertEquals(revision,selection.revision());
+        assertEquals(revision,state.revision());
         assertEquals("inprogress",call("list_jobs",Map.of()).at("/0/status").asText());
         assertEquals(notes,call("list_jobs",Map.of()).at("/0/notes"));
         assertEquals("return_to_progress",panel.history(null,1L).getFirst().get("operation"));
@@ -1116,15 +1191,15 @@ class PanelTest {
     @Test void manualDoneIncludesCurrentGapsWithoutPriorModelDeclaration() throws Exception {
         long job=create();
         assertTrue(call("list_jobs",Map.of()).at("/0/progress/estimate").isNull());
-        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.valueToTree(Map.of("status","done")));
+        panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.valueToTree(Map.of("status","done")));
         assertEquals("done",call("list_jobs",Map.of()).at("/0/status").asText());
-        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.valueToTree(Map.of("status","inprogress")));
+        panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.valueToTree(Map.of("status","inprogress")));
         apply("add_gap",Map.of("id",job,"text","One missing unit","importance","low","reason","other","evidence","test.csv"));
         var gap=call("list_gaps",Map.of("id",job)).get(0);
-        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",selection.revision(),"action","weights","low",0,"medium",3,"high",8)));
+        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",state.revision(),"action","weights","low",0,"medium",3,"high",8)));
         apply("set_job_progress",Map.of("id",job,"percent",100,"reason","Planned checks passed","counted","3 checks"));
         assertThrows(IllegalArgumentException.class,()->panel.propose("update_job_status",mapper.valueToTree(doneRequest(job)),"test"));
-        panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.valueToTree(Map.of("status","done")));
+        panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.valueToTree(Map.of("status","done")));
         assertEquals(99,call("list_jobs",Map.of()).at("/0/progress/estimate").asInt());
         assertEquals(gap,call("list_gaps",Map.of("id",job,"status","open")).get(0));
         assertEquals(403,mvc.perform(post("/api/gaps").header("Origin","https://example.org").header("X-Panel-Action","panel").contentType("application/json").content("{}")).andReturn().getResponse().getStatus());
@@ -1141,15 +1216,15 @@ class PanelTest {
         assertEquals(85,call("list_jobs",Map.of()).at("/0/progress/estimate").asInt());
         assertTrue(rawCall("decide_gap",Map.of("projectId",1,"id",job,"decision","accepted"),true).asText().contains("Owner only"));
         assertThrows(IllegalArgumentException.class,()->panel.propose("update_job_status",mapper.valueToTree(doneRequest(job)),"test"));
-        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",selection.revision(),"action","weights","low",0,"medium",2,"high",8)));
+        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",state.revision(),"action","weights","low",0,"medium",2,"high",8)));
         assertEquals(87,call("list_jobs",Map.of()).at("/0/progress/estimate").asInt());
-        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",selection.revision(),"id",job,"action","decide_gap","gapId",gap.get("id"),"decision","moved","reason","Follow up")));
+        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",state.revision(),"id",job,"action","decide_gap","gapId",gap.get("id"),"decision","moved","reason","Follow up")));
         var moved=call("list_gaps",Map.of("status","moved")).get(0);
         assertEquals(call("list_jobs",Map.of()).at("/0/id"),moved.get("linkedJobId"));
         assertEquals(95,call("list_jobs",Map.of()).at("/1/progress/estimate").asInt());
         apply("add_job_note",Map.of("id",job,"kind","discovery","text","GAP: missing test"));
         var note=call("list_jobs",Map.of()).at("/1/notes/0/id").asText();
-        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",selection.revision(),"id",job,"action","import","sourceNote",note)));
+        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",state.revision(),"id",job,"action","import","sourceNote",note)));
         assertEquals(1,call("list_gaps",Map.of("status","open")).size());
         panel.switchTo(1L,null,"Other");
         assertTrue(call("list_gaps",Map.of()).isEmpty());
@@ -1160,7 +1235,7 @@ class PanelTest {
         var done=mapper.valueToTree(doneRequest(job));
         apply("add_blocker",Map.of("id",job,"text","First"));
         String first=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
-        assertThrows(IllegalArgumentException.class,()->panel.ownerAction(1,job,selection.revision(),"update_job_status",done));
+        assertThrows(IllegalArgumentException.class,()->panel.ownerAction(1,job,state.revision(),"update_job_status",done));
         apply("add_workaround",Map.of("id",job,"blockerId",first,"outcome","partial","text","Fallback"));
         apply("add_blocker",Map.of("id",job,"text","Second"));
         String second=call("list_jobs",Map.of()).at("/0/notes/2/id").asText();
@@ -1223,7 +1298,7 @@ class PanelTest {
     @Test void blockedRequiresAnOpenBlocker() throws Exception {
         long id=apply("create_job",Map.of("title","Test","plan","Test","status","blocked"));
         assertEquals("inprogress",call("list_jobs",Map.of()).at("/0/status").asText());
-        panel.ownerAction(1,id,selection.revision(),"update_job_status",mapper.createObjectNode().put("status","blocked"));
+        panel.ownerAction(1,id,state.revision(),"update_job_status",mapper.createObjectNode().put("status","blocked"));
         assertTrue(call("list_jobs",Map.of("status","blocked")).isEmpty());
         apply("update_job_status",Map.of("id",id,"status","blocked"));
         assertEquals("inprogress",call("list_jobs",Map.of()).at("/0/status").asText());
@@ -1304,7 +1379,7 @@ class PanelTest {
     }
     static final String FOLDERS="project/folder";
     com.fasterxml.jackson.databind.node.ObjectNode folderAction(String action,String name,long... projects) {
-        var input=mapper.createObjectNode().put("projectId",selection.active()).put("revision",selection.revision())
+        var input=mapper.createObjectNode().put("projectId",state.active()).put("revision",state.revision())
             .put("action",action).put("name",name);
         var members=input.putArray("projectIds");
         for(long project:projects)members.add(project);
@@ -1365,22 +1440,21 @@ class PanelTest {
     @Test void folderGroupsReassignsAndUngroupsWithoutChangingProjectOrJobData() throws Exception {
         long job=create();
         apply("update_job_status",Map.of("id",job,"status","inprogress"));
-        selection.set(1L,List.of(job),selection.version(1));
         panel.addIdea(1L,"Keep this idea");
         long request=propose("edit_job",Map.of("id",job,"title","Ready for review"));
         panel.switchTo(1L,null,"QA");
-        long qa=selection.active(), other=create();
+        long qa=state.active(), other=create();
         panel.permissions(qa,panel.permissionRevision(qa),List.of("add_job_note"),true);
         panel.switchTo(qa,null,"Triage");
-        long triage=selection.active();
+        long triage=state.active();
         panel.switchTo(triage,1L,null);
         var before=mapper.valueToTree(panel.board(null));
         var flat=call("list_projects",Map.of());
         var qaJobs=call("list_jobs",Map.of("projectId",qa));
         assertTrue(before.get("folders").isEmpty());
-        long revision=selection.revision();
+        long revision=state.revision();
         long site=createFolder("  Website  ",triage,qa,1);
-        assertEquals(revision+1,selection.revision());
+        assertEquals(revision+1,state.revision());
         assertNotNull(panel.board(revision));
         assertNull(panel.board(revision+1));
         assertMembers(0,1,qa,triage);
@@ -1456,15 +1530,15 @@ class PanelTest {
 
     @Test void folderDeletionAndProjectRecoveryKeepJobsAndHandleHiddenMembers() throws Exception {
         panel.switchTo(1L,null,"QA");
-        long qa=selection.active(),job=create();
+        long qa=state.active(),job=create();
         long folder=createFolder("Site",qa,1);
         panel.manageProject(projectAction("delete",qa,"QA"));
-        assertEquals(1,selection.active());
+        assertEquals(1,state.active());
         assertEquals(409,owner(FOLDERS,editFolder(folder,"Wrong",qa)));
         assertEquals(200,owner(FOLDERS,editFolder(folder,"Renamed")));
         assertMembers(0,qa);
         panel.manageProject(projectAction("restore",qa,"QA"));
-        assertEquals(qa,selection.active());
+        assertEquals(qa,state.active());
         assertEquals(job,call("list_jobs",Map.of()).at("/0/id").asLong());
         assertMembers(0,qa);
         panel.manageProject(projectAction("delete",qa,"QA"));
@@ -1477,15 +1551,15 @@ class PanelTest {
 
     @Test void folderInvalidMemberRollsBackEntireEditAndCreation() throws Exception {
         panel.switchTo(1L,null,"Other");
-        long other=selection.active();
+        long other=state.active();
         long site=createFolder("Site",1);
         createFolder("Existing",other);
         var before=folders();
-        long revision=selection.revision();
+        long revision=state.revision();
         assertEquals(409,owner(FOLDERS,editFolder(site,"Changed",other,Long.MAX_VALUE)));
         assertEquals(409,owner(FOLDERS,folderAction("create","Failed",1,Long.MAX_VALUE)));
         assertEquals(before,folders());
-        assertEquals(revision,selection.revision());
+        assertEquals(revision,state.revision());
     }
 
     @Test void folderConcurrentSavesAndChangedProjectRejectStaleActions() throws Exception {
@@ -1502,13 +1576,13 @@ class PanelTest {
         var stale=editFolder(id,"Stale");
         panel.switchTo(1L,null,"QA");
         assertEquals(409,owner(FOLDERS,stale));
-        assertEquals(409,owner(FOLDERS,stale.put("revision",selection.revision())));
+        assertEquals(409,owner(FOLDERS,stale.put("revision",state.revision())));
     }
 
     @Test void folderJobTransferInheritsTheDestinationWithoutChangingMembership() throws Exception {
         long job=create();
         panel.switchTo(1L,null,"QA");
-        long qa=selection.active();
+        long qa=state.active();
         panel.switchTo(qa,1L,null);
         createFolder("A",1);
         createFolder("B",qa);
@@ -1531,7 +1605,7 @@ class PanelTest {
             .header("X-Panel-Action","other").contentType("application/json").content(mapper.writeValueAsBytes(last)))
             .andReturn().getResponse().getStatus());
         panel.switchTo(1L,null,"Second");
-        long other=selection.active();
+        long other=state.active();
         assertEquals(409,owner(path,last));
         var incomplete=projectAction("delete",other,"Second");
         incomplete.remove("revision");
@@ -1553,7 +1627,7 @@ class PanelTest {
         assertEquals(409,owner(path,projectAction("delete",other,"Second")));
         assertEquals(200,owner(path,projectAction("rename",other,"SECOND").put("name","Résumé ● QA")));
         assertTrue(call("list_projects",Map.of()).toString().contains("Résumé ● QA"));
-        assertEquals(other,selection.active());
+        assertEquals(other,state.active());
         assertEquals(2,panel.projects().size());
         for(String action:List.of("rename_project","delete_project","restore_project"))
             rawCall(action,Map.of("projectId",other,"id",other,"name","Fake"),true);
@@ -1562,21 +1636,20 @@ class PanelTest {
 
     @Test void projectDeletionPreservesDataAndRevokesWorkEvenAfterRecovery() throws Exception {
         long job=apply("create_job",Map.of("title","Running","plan","Keep this","status","inprogress"));
-        selection.set(1L,List.of(job),selection.version(1));
         panel.addIdea(1L,"Keep idea");
         panel.permissions(1,panel.permissionRevision(1),List.of("add_idea"),true);
-        long version=selection.version(1),permission=panel.permissionRevision(1);
+        long version=state.revision(),permission=panel.permissionRevision(1);
         long pending=propose("edit_job",Map.of("id",job,"title","Stale request"));
         var jobsBefore=call("list_jobs",Map.of());
         var historyBefore=panel.history(null,1L);
         panel.switchTo(1L,null,"Other");
-        long other=selection.active();
+        long other=state.active();
         long otherJob=apply("create_job",Map.of("title","Elsewhere","plan","Other project","status","inprogress"));
         long otherPending=propose("edit_job",Map.of("id",otherJob,"title","Keep pending"));
         panel.switchTo(other,1L,null);
         assertTrue(allowed(1,job));
         assertEquals(200,owner("project/manage",projectAction("delete",1,"Default Project")));
-        assertEquals(other,selection.active());
+        assertEquals(other,state.active());
         assertFalse(allowed(1,job));
         assertTrue(allowed(other,otherJob));
         assertEquals("rejected",panel.request(pending).get("state"));
@@ -1587,7 +1660,7 @@ class PanelTest {
         assertEquals(1,board.at("/deletedProjects/0/id").asLong());
         assertEquals(1,call("list_projects",Map.of()).size());
         assertEquals(other,call("list_projects",Map.of()).at("/0/id").asLong());
-        for(String tool:List.of("list_jobs","list_gaps","list_ideas","get_selected_jobs","get_governance","get_events"))
+        for(String tool:List.of("list_jobs","list_gaps","list_ideas","get_governance","get_events"))
             assertTrue(rawCall(tool,Map.of("projectId",1),true).asText().contains("Unknown project"));
         rawCall("add_idea",Map.of("projectId",1,"text","Blocked"),true);
         assertThrows(IllegalArgumentException.class,()->panel.switchTo(other,1L,null));
@@ -1597,7 +1670,7 @@ class PanelTest {
         var recover=projectAction("restore",1,"Default Project");
         assertEquals(200,owner("project/manage",recover));
         assertEquals(409,owner("project/manage",recover));
-        assertEquals(1,selection.active());
+        assertEquals(1,state.active());
         var restoredJobs=call("list_jobs",Map.of());
         assertTrue(jobsBefore.at("/0/activity/authorized").asBoolean());
         assertFalse(restoredJobs.at("/0/activity/authorized").asBoolean());
@@ -1606,14 +1679,13 @@ class PanelTest {
         ((ObjectNode)restoredJobs.get(0)).remove("activity");
         assertEquals(jobsBefore,restoredJobs);
         assertEquals(historyBefore,panel.history(null,1L));
-        assertEquals(List.of(job),selection.ids(1));
         assertEquals("Keep idea",call("list_ideas",Map.of()).at("/0/text").asText());
         assertEquals(List.of("add_idea"),panel.board(null).get("aiActions"));
         assertEquals(true,panel.board(null).get("autoMode"));
         long fresh=propose("update_job_status",Map.of("id",job,"status","inprogress"));
         assertFalse(allowed(1,job));
         assertEquals(409,browser("requests/"+pending+"/approve?projectId=1"));
-        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->selection.set(1L,List.of(),version));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->panel.ownerAction(1,job,version,"archive_job",mapper.createObjectNode()));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,()->panel.permissions(1,permission,List.of()));
         assertEquals(200,browser("requests/"+otherPending+"/approve?projectId="+other));
         assertEquals(200,browser("requests/"+fresh+"/approve?projectId=1"));
@@ -1623,25 +1695,25 @@ class PanelTest {
     @Test void projectFallbackAndRecoveryUseTheDisplayedProjectIds() throws Exception {
         String path="project/manage";
         panel.switchTo(1L,null,"Alpha");
-        long first=selection.active();
+        long first=state.active();
         panel.switchTo(first,null,"Zulu");
-        long last=selection.active();
+        long last=state.active();
         var delete=projectAction("delete",last,"Zulu");
         long cursor=(Long)panel.board(null).get("alertCursor");
         assertEquals(first,panel.projects().getFirst().get("id"));
         assertEquals(200,owner(path,delete));
         assertEquals(409,owner(path,delete));
-        assertEquals(first,selection.active());
+        assertEquals(first,state.active());
         assertEquals(200,owner(path,projectAction("delete",first,"Alpha")));
-        assertEquals(1,selection.active());
+        assertEquals(1,state.active());
         assertEquals(2,((List<?>)panel.board(null).get("deletedProjects")).size());
         assertEquals(409,owner(path,projectAction("restore",last,"Alpha")));
         assertEquals(200,owner(path,projectAction("restore",last,"Zulu")));
-        assertEquals(last,selection.active());
+        assertEquals(last,state.active());
         assertEquals(first,mapper.valueToTree(panel.board(null)).at("/deletedProjects/0/id").asLong());
         assertEquals(400,owner(path,projectAction("rename",last,"Zulu").put("name","aLPHa")));
         assertEquals(200,owner(path,projectAction("restore",first,"Alpha")));
-        assertEquals(first,selection.active());
+        assertEquals(first,state.active());
         assertEquals(3,panel.projects().size());
         assertTrue(((List<?>)panel.board(null).get("deletedProjects")).isEmpty());
         var alerts=panel.alerts(cursor);
@@ -1652,8 +1724,7 @@ class PanelTest {
 
     @Test void projectSeparationAndStaleWrites() throws Exception {
         long first=create();
-        selection.set(1L,List.of(first),selection.version(1));
-        long v=selection.version(1);
+        long v=state.revision();
         long request=propose("create_project",Map.of("name","Second"));
         assertEquals(1,call("list_projects",Map.of()).size());
         assertEquals(200,browser("requests/"+request+"/approve"));
@@ -1675,50 +1746,47 @@ class PanelTest {
         assertEquals("Second",decision.path("projectName").asText());
         assertEquals(second,decision.path("projectId").asLong());
         assertEquals(409,browser("requests/"+other+"/approve?projectId="+second));
-        assertEquals(1,selection.active());
+        assertEquals(1,state.active());
         assertEquals(1,call("list_jobs",Map.of("projectId",1)).size());
         panel.switchTo(1L,second,null);
         assertThrows(IllegalArgumentException.class,()->panel.switchTo(second,null," second "));
         assertEquals(1,call("list_jobs",Map.of()).size());
         assertEquals(1,panel.history(null,second).size());
-        assertEquals(1,call("get_selected_jobs",Map.of("projectId",1)).get("count").asInt());
-        assertEquals(0,call("get_selected_jobs",Map.of()).get("count").asInt());
+        assertEquals(first,call("list_jobs",Map.of("projectId",1)).at("/0/id").asLong());
         long job=call("list_jobs",Map.of()).at("/0/id").asLong();
         assertNotEquals(first,job);
-        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->selection.set(1L,List.of(),v));
-        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->selection.set(second,List.of(first),selection.version(second)));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->panel.ownerAction(1,first,v,"archive_job",mapper.createObjectNode()));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->panel.ownerAction(second,first,state.revision(),"archive_job",mapper.createObjectNode()));
         assertThrows(IllegalArgumentException.class,()->panel.propose("delete_job",mapper.valueToTree(Map.of("id",first)),"test"));
-        selection.set(second,List.of(job),selection.version(second));
-        apply("clear_selection",Map.of());
-        assertEquals(List.of(first),selection.ids(1));
+        apply("update_job_status",Map.of("id",job,"status","paused"));
         panel.switchTo(second,1L,null);
-        assertEquals(v,selection.version(1));
+        assertEquals("planned",call("list_jobs",Map.of()).at("/0/status").asText());
         assertEquals(1,panel.history(null,1L).size());
         assertEquals(first,call("list_jobs",Map.of()).at("/0/id").asLong());
     }
 
     private com.fasterxml.jackson.databind.node.ObjectNode transferTo(long target) {
-        return mapper.createObjectNode().put("projectId",selection.active()).put("revision",selection.revision())
+        return mapper.createObjectNode().put("projectId",state.active()).put("revision",state.revision())
             .put("action","move_job").put("targetProjectId",target);
     }
 
     @Test void moveJobPreservesEveryStatusAndArchiveFlag() throws Exception {
         panel.switchTo(1L,null,"Other");
-        long target=selection.active();
+        long target=state.active();
         panel.switchTo(target,1L,null);
         assertEquals(true,panel.board(null).get("canMoveJobs"));
         for(var status:Job.Status.values())for(boolean archived:List.of(false,true)) {
             long id=create();
             apply(status==Job.Status.blocked?"add_blocker":"add_job_note",
                 Map.of("id",id,"kind","discovery","text","Retain this note: "+status));
-            panel.ownerAction(1,id,selection.revision(),"update_job_status",mapper.createObjectNode().put("status",status.apiName()));
-            if(archived)panel.ownerAction(1,id,selection.revision(),"archive_job",mapper.createObjectNode());
+            panel.ownerAction(1,id,state.revision(),"update_job_status",mapper.createObjectNode().put("status",status.apiName()));
+            if(archived)panel.ownerAction(1,id,state.revision(),"archive_job",mapper.createObjectNode());
             String path=archived?"/archived/0":"/jobs/0";
             var before=mapper.readTree(mapper.writeValueAsBytes(panel.board(null))).at(path);
             assertEquals(id,before.path("id").asLong());
             assertEquals(status.apiName(),before.path("status").asText());
             assertEquals(200,owner("jobs/"+id+"/action",transferTo(target)));
-            assertEquals(1,selection.active());
+            assertEquals(1,state.active());
             assertTrue(mapper.valueToTree(panel.board(null)).at(path).isMissingNode());
             assertFalse(allowed(1,id));
             assertFalse(allowed(target,id));
@@ -1733,36 +1801,27 @@ class PanelTest {
         assertEquals(6,call("list_jobs",Map.of("projectId",target)).size());
     }
 
-    @Test void moveJobClearsOnlyItsSelectionRequestsAndGrant() throws Exception {
+    @Test void moveJobClearsOnlyItsRequestsAndGrant() throws Exception {
         long id=create(), keep=create();
         apply("update_job_status",Map.of("id",id,"status","inprogress"));
         apply("update_job_status",Map.of("id",keep,"status","inprogress"));
-        selection.set(1L,List.of(id,keep),selection.version(1));
-        long oldVersion=selection.version(1);
         var obsolete=List.of(propose("edit_job",Map.of("id",id,"plan","obsolete")),
             propose("update_job_status",Map.of("id",id,"status","inprogress")),
-            propose("add_gap",Map.of("id",id,"text","missing","reason","other","importance","low","evidence","a.csv")),
-            propose("clear_selection",Map.of()));
+            propose("add_gap",Map.of("id",id,"text","missing","reason","other","importance","low","evidence","a.csv")));
         long pending=propose("edit_job",Map.of("id",keep,"title","still valid"));
         panel.switchTo(1L,null,"Auto destination");
-        long target=selection.active(), other=create();
-        selection.set(target,List.of(other),selection.version(target));
-        long targetVersion=selection.version(target);
+        long target=state.active(), other=create();
         panel.permissions(target,panel.permissionRevision(target),List.of("update_job_status"),true);
         long cursor=(long)panel.events(target,null).get("cursor");
         panel.switchTo(target,1L,null);
         assertTrue(allowed(1,id));
         long alert=(long)panel.board(null).get("alertCursor");
         assertEquals(200,owner("jobs/"+id+"/action",transferTo(target)));
-        assertEquals(List.of(keep),selection.ids(1));
-        assertEquals(List.of(other),selection.ids(target));
-        assertEquals(oldVersion+1,selection.version(1));
-        assertEquals(targetVersion,selection.version(target));
-        assertThrows(org.springframework.web.server.ResponseStatusException.class,()->selection.set(1L,List.of(id),oldVersion));
+        assertEquals(keep,call("list_jobs",Map.of()).at("/0/id").asLong());
+        assertEquals(other,call("list_jobs",Map.of("projectId",target)).at("/0/id").asLong());
         var moved=call("list_jobs",Map.of("projectId",target)).get(1);
         assertEquals(id,moved.path("id").asLong());
-        assertFalse(moved.get("selected").asBoolean());
-        assertTrue(moved.path("selectedAt").isNull());
+        assertFalse(moved.has("selected") || moved.has("selectedAt"));
         assertEquals("inprogress",moved.path("status").asText());
         assertFalse(allowed(1,id));
         assertFalse(allowed(target,id));
@@ -1788,15 +1847,15 @@ class PanelTest {
         for(String severity:List.of("low","high"))apply("add_gap",Map.of("id",id,"text","Missing "+severity,
             "reason","other","importance",severity,"evidence","e.csv","measured","9/10"));
         var open=call("list_gaps",Map.of("id",id));
-        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",selection.revision(),"id",id,"action","decide_gap",
+        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",state.revision(),"id",id,"action","decide_gap",
             "gapId",open.at("/0/id"),"decision","moved","reason","Follow up")));
         apply("set_job_progress",Map.of("id",id,"percent",95,"reason","Measured","counted","19/20","gaps",List.of(open.at("/1/id"))));
         var before=gaps.state(1,id);
         assertEquals(85,before.path("estimate").asInt());
-        panel.ownerAction(1,id,selection.revision(),"archive_job",mapper.createObjectNode());
+        panel.ownerAction(1,id,state.revision(),"archive_job",mapper.createObjectNode());
         panel.switchTo(1L,null,"Other weights");
-        long target=selection.active();
-        panel.gapAction(mapper.valueToTree(Map.of("projectId",target,"revision",selection.revision(),"action","weights","low",1,"medium",2,"high",3)));
+        long target=state.active();
+        panel.gapAction(mapper.valueToTree(Map.of("projectId",target,"revision",state.revision(),"action","weights","low",1,"medium",2,"high",3)));
         panel.switchTo(target,1L,null);
         assertEquals(200,owner("jobs/"+id+"/action",transferTo(target)));
         assertFalse(gaps.states(1).containsKey(id));
@@ -1824,19 +1883,18 @@ class PanelTest {
     @Test void moveJobRollsBackOnInvalidStoredProgress() throws Exception {
         long id=create();
         apply("update_job_status",Map.of("id",id,"status","inprogress"));
-        selection.set(1L,List.of(id),selection.version(1));
         long pending=propose("edit_job",Map.of("id",id,"plan","not applied"));
         panel.switchTo(1L,null,"Destination");
-        long target=selection.active();
+        long target=state.active();
         panel.switchTo(target,1L,null);
-        long revision=selection.revision(), last=latest();
+        long revision=state.revision(), last=latest();
         db.update("insert into panel_progress(project_id,job_id,data) values(1,?,'invalid')",id);
         assertThrows(IllegalStateException.class,()->panel.ownerAction(1,id,revision,"move_job",transferTo(target)));
         assertEquals(1L,db.queryForObject("select project_id from panel_progress where job_id=?",Long.class,id));
-        assertEquals(List.of(id),selection.ids(1));
+        assertEquals(1L,db.queryForObject("select project_id from jobs where id=?",Long.class,id));
         assertEquals("pending",panel.request(pending).get("state"));
         assertTrue(allowed(1,id));
-        assertEquals(revision,selection.revision());
+        assertEquals(revision,state.revision());
         assertEquals(last,latest());
     }
 
@@ -1844,7 +1902,7 @@ class PanelTest {
         long id=create();
         String path="jobs/"+id+"/action";
         panel.switchTo(1L,null,"Other");
-        long target=selection.active(), other=create();
+        long target=state.active(), other=create();
         panel.switchTo(target,1L,null);
         var stale=transferTo(target);
         assertEquals(400,owner(path,transferTo(1)));
@@ -1871,12 +1929,12 @@ class PanelTest {
         long id=create(), creation=latest();
         panel.addIdea(1L,"Stay here");
         panel.switchTo(1L,null,"Other");
-        long target=selection.active();
+        long target=state.active();
         panel.switchTo(target,1L,null);
         assertEquals(200,owner("jobs/"+id+"/action",transferTo(target)));
         assertEquals(409,browser("history/"+creation+"/undo"));
         for(long project:List.of(1L,target)){
-            if(project!=selection.active())panel.switchTo(selection.active(),project,null);
+            if(project!=state.active())panel.switchTo(state.active(),project,null);
             var entries=panel.history(null,project);
             assertTrue(entries.stream().noneMatch(r->(Boolean)r.get("canUndo")));
             assertEquals("move_job",entries.getFirst().get("operation"));
@@ -1899,9 +1957,9 @@ class PanelTest {
     @Test void moveJobWithCompetingDestinationsCommitsOnlyOnce() throws Exception {
         long id=create();
         panel.switchTo(1L,null,"A");
-        long a=selection.active();
+        long a=state.active();
         panel.switchTo(a,null,"B");
-        long b=selection.active();
+        long b=state.active();
         panel.switchTo(b,1L,null);
         var first=transferTo(a);
         var second=transferTo(b);
@@ -1924,9 +1982,8 @@ class PanelTest {
         long first=create();
         assertThrows(IllegalArgumentException.class,()->panel.propose("add_job_note",
             mapper.valueToTree(Map.of("id",first,"kind","idea","text","no")),"test"));
-        selection.set(1L,List.of(first),selection.version(1));
         panel.switchTo(1L,null,"Destination");
-        long second=selection.active();
+        long second=state.active();
         panel.switchTo(second,1L,null);
         assertThrows(IllegalArgumentException.class,()->panel.propose("move_job",
             mapper.valueToTree(Map.of("id",first,"targetProjectId",second)),"test"));
@@ -1934,8 +1991,6 @@ class PanelTest {
             .header("Origin","http://localhost:5173").header("X-Panel-Action","panel")
             .contentType("application/json").content("{\"projectId\":1,\"targetProjectId\":"+second+"}"))
             .andReturn().getResponse().getStatus());
-        assertTrue(selection.ids(1).contains(first));
-        assertTrue(selection.ids(second).isEmpty());
         assertTrue(call("list_ideas",Map.of("projectId",second)).isEmpty());
         assertTrue(call("list_jobs",Map.of("projectId",second)).isEmpty());
         assertEquals(first,call("list_jobs",Map.of()).at("/0/id").asLong());

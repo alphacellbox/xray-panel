@@ -9,25 +9,22 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 @RequestMapping("/api")
 @CrossOrigin(origins={"http://localhost:5173","http://127.0.0.1:5173"},
-    methods={RequestMethod.GET,RequestMethod.PUT,RequestMethod.POST})
+    methods={RequestMethod.GET,RequestMethod.POST})
 public class JobController {
-    public record SelectionInput(List<Long> ids,Long version,Long projectId) {}
     private final JobRepository jobs;
-    private final SelectionService selection;
+    private final BoardState boardState;
     private final PanelService panel;
 
-    public JobController(JobRepository jobs,SelectionService selection,PanelService panel){
-        this.jobs=jobs;this.selection=selection;this.panel=panel;
+    public JobController(JobRepository jobs,BoardState boardState,PanelService panel){
+        this.jobs=jobs;this.boardState=boardState;this.panel=panel;
     }
 
     @GetMapping("/health")
     public Map<String,Object> health(){
-        return Map.of("app","xray-panel","revision",selection.revision());
+        return Map.of("app","xray-panel","revision",boardState.revision());
     }
     @GetMapping("/jobs")
-    public List<Job> list(){return jobs.findByProjectIdOrderByIdDesc(selection.active());}
-    @GetMapping("/selection")
-    public List<Long> selection(){return selection.ids(selection.active());}
+    public List<Job> list(){return jobs.findByProjectIdOrderByIdDesc(boardState.active());}
     @GetMapping("/board")
     public ResponseEntity<Map<String,Object>> board(@RequestParam(required=false) Long since){
         var result=panel.board(since);
@@ -122,13 +119,6 @@ public class JobController {
         var revision=input.path("revision");
         if(!revision.isIntegralNumber()||!revision.canConvertToLong())throw new IllegalArgumentException();
         panel.ownerAction(PanelService.number(input,"projectId"),id,revision.asLong(),input.path("action").asText(),input);
-    }
-
-    @PutMapping("/selection")
-    public Map<String,Object> setSelection(@RequestBody SelectionInput input,@RequestHeader("Origin") String origin,
-            @RequestHeader("X-Panel-Action") String header){
-        browser(origin,header);
-        return selection.set(input.projectId(),input.ids(),input.version());
     }
 
     @PostMapping("/requests/{id}/{action}")

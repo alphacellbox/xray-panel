@@ -1,15 +1,13 @@
-// One in-flight write. Further clicks replace the queued snapshot.
-// No stale response can overwrite a newer intent. On failure, show the
-// authoritative state and let the user decide whether to reapply.
+// Ignore polls that started before a write or a newer refresh.
 export function createPanel(request, publish) {
-  let changing=false, board, selected = new Set(), saving = false, loading = false
-  let sequence = 0, generation = 0, dirty = false, error = '', offline = false
+  let changing=false, board, loading=false
+  let sequence = 0, error = '', offline = false
   function notify() {
-    publish({ changing, board, selected, saving, error, offline })
+    publish({ changing, board, error, offline })
   }
 
   async function refresh(force = false) {
-    if (saving || (loading && !force)) return
+    if ((changing || loading) && !force) return
     const ticket = ++sequence
     loading = true
     try {
@@ -17,12 +15,9 @@ export function createPanel(request, publish) {
       // even when the owner's last saved revision is unchanged.
       const query = !force && !offline && board ? '?since=' + board.revision : ''
       const next = await request('/board' + query)
-      if (ticket !== sequence || saving) return
+      if (ticket !== sequence) return
       offline = false
-      if (next) {
-        board = next
-        selected = new Set(next.jobs.filter(j => j.selected).map(j => j.id))
-      }
+      if (next) board = next
       notify()
     } catch {
       if (ticket === sequence) { offline = true; notify() }
@@ -31,44 +26,9 @@ export function createPanel(request, publish) {
     }
   }
 
-  async function choose(ids) {
-    if (!board || offline || changing) return
-    selected = new Set(ids)
-    dirty = true
-    generation++
-    if (saving) { notify(); return }
-    saving = true
-    sequence++
-    loading = false
-    error = ''
-    notify()
-    try {
-      while (dirty) {
-        dirty = false
-        const click = generation, sent = [...selected]
-        const reply = await request('/selection', 'PUT', { ids: sent, version: board.version, projectId:board.projectId })
-        const saved = new Set(reply.ids)
-        if (saved.size !== sent.length || sent.some(id => !saved.has(id)))
-          throw new Error('The saved selection differs.')
-        board = { ...board, version: reply.version }
-        if (generation === click) selected = new Set(reply.ids)
-      }
-    } catch (e) {
-      dirty = false
-      error = e.status === 409
-        ? 'Selection changed elsewhere. Review the latest checkboxes before choosing again.'
-        : 'Could not confirm your selection. Check the saved choices before asking your AI.'
-      selected = new Set(board.jobs.filter(j => j.selected).map(j => j.id))
-    } finally {
-      saving = false
-      notify()
-      await refresh(true)
-    }
-  }
   async function change(path, fields, projectId) {
-    if (!board || offline || saving || changing || projectId!==board.projectId) return false
+    if (!board || offline || changing || projectId!==board.projectId) return false
     changing=true
-    saving=true
     sequence++
     loading=false
     error=''
@@ -85,14 +45,13 @@ export function createPanel(request, publish) {
         : e.status===400 ? 'Check your input. Project names must be unique.'
         : 'Could not confirm this change. Check the board before trying again.'
     } finally {
-      saving=false
       await refresh(true)
       changing=false
       notify()
     }
     return ok
   }
-  return { refresh, choose, change, current: () => selected, dismiss() { error = ''; notify() } }
+  return { refresh, change, dismiss() { error = ''; notify() } }
 }
 
 export async function request(path, method = 'GET', body) {

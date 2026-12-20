@@ -32,12 +32,12 @@ export function DoneProgress({jobs}){
   </div>
 }
 
-export function Progress({job}){
+export function Progress({job,zoomed=false}){
   const p=job.progress
   if(!p)return null
   const gaps=p.gaps||[]
   const summary=[estimate(p.estimate),p.reason,p.counted,p.updatedAt && time(p.updatedAt),...gaps.map(gapLabel)].filter(Boolean).join('\n')
-  return <details className="job-progress" onClick={e=>e.stopPropagation()}>
+  return <details className="job-progress" open={zoomed}>
     <summary title={summary}>
       <span>{estimate(p.estimate)}</span> <span>{p.open||0} open gap{p.open===1?'':'s'}</span>
       <div className="estimate-track" aria-hidden="true"><div style={{width:`${p.estimate??0}%`}}/></div>
