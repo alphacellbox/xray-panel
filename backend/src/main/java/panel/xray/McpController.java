@@ -97,7 +97,7 @@ public class McpController {
     private ObjectNode tool(ArrayNode arr, String name, String desc, String propsJson, String... required) {
         ObjectNode t = arr.addObject();
         t.put("name", name);
-        t.put("description", java.util.Set.of("get_job_activity","list_gaps","get_governance","check_execution","get_events","get_selected_jobs","list_jobs","get_request","list_projects","list_ideas").contains(name)
+        t.put("description", java.util.Set.of(JobActivity.REPORT,"get_job_activity","list_gaps","get_governance","check_execution","get_events","get_selected_jobs","list_jobs","get_request","list_projects","list_ideas").contains(name)
             ?desc:desc+" Project permissions may apply this immediately (approved). Otherwise wait for owner approval. Never report pending as applied.");
         try {
             ObjectNode schema = t.putObject("inputSchema");
@@ -132,7 +132,7 @@ public class McpController {
         tool(a,"get_job_activity","Recover this job's current plan, planRevision, current activity revision, open blockers, gaps and newest 30 reports. Pass the returned before cursor for older reports. Use check_execution separately.","""
             {"id":{"type":"integer","minimum":1},"before":{"type":"integer","minimum":1}}
             ""","id");
-        tool(a,JobActivity.REPORT,"On an approved running job, send a brief public step and next action. Milestones require completed and evidence. Use the revision from get_job_activity and a new lowercase UUID eventId. Retry only the identical event with its original ID. Refresh on conflict. Never send secrets, prompts, raw tool data or private reasoning. Tool check-ins are reserved for opted-in connectors.","""
+        tool(a,JobActivity.REPORT,"On an approved Inprogress job, public steps, milestones and failures save without another approval. Include step and next. Milestones require completed and evidence. Use the revision from get_job_activity and a new lowercase UUID eventId. Retry only the identical event with its original ID. Check any earlier pending request with get_request. Refresh on conflict. Never send secrets, prompts, raw tool data or private reasoning. Tool check-ins are reserved for opted-in connectors.","""
             {"id":{"type":"integer","minimum":1},"revision":{"type":"integer","minimum":0},"eventId":{"type":"string","format":"uuid"},
              "kind":{"type":"string","enum":["step","milestone","failure","tool","toolFailure"]},
              "step":{"type":"string","maxLength":180},"next":{"type":"string","maxLength":180},

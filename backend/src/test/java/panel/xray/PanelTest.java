@@ -165,13 +165,79 @@ class PanelTest {
         assertEquals(view.get("current"),mapper.readTree(response.getContentAsByteArray()).at("/activity/"+id));
     }
 
+    private void assertReportsWithoutReview(long job)throws Exception{
+        var board=panel.board(null);
+        long cursor=(Long)board.get("alertCursor");
+        var check=Map.of("jobId",job,"action","command");
+        assertTrue(allowed(1,job));
+        assertFalse(call("check_execution",check).at("/activity/automatic").asBoolean());
+        int events=activity(job).path("events").size();
+        for(String kind:List.of("step","milestone","failure")){
+            var update=report(job).put("kind",kind);
+            if(kind.equals("milestone"))update.put("completed","Checked totals").put("evidence","12 rows");
+            var receipt=call(JobActivity.REPORT,update);
+            assertEquals("approved",receipt.path("status").asText(),kind);
+            assertEquals(receipt.path("activityRevision"),activity(job).get("revision"));
+            assertEquals(receipt,call(JobActivity.REPORT,update));
+            assertEquals(++events,activity(job).path("events").size());
+            expectEvent(job,kind);
+            assertTrue(panel.alerts(cursor).isEmpty());
+            var after=panel.board(null);
+            for(String key:List.of("pending","aiActions","autoMode","permissionRevision","approvedJobs","alertCursor"))
+                assertEquals(board.get(key),after.get(key),key);
+        }
+        for(String kind:List.of("tool","toolFailure")){
+            var tool=report(job).put("kind",kind).put("action","command");
+            tool.remove(List.of("step","next"));
+            assertTrue(rawCall(JobActivity.REPORT,tool,true).asText().contains("disabled"));
+        }
+        assertEquals(events,activity(job).path("events").size());
+        assertTrue(panel.alerts(cursor).isEmpty());
+        assertTrue(allowed(1,job));
+    }
+
+    @Test void activityManualStartCoversReportsOnly()throws Exception{
+        long job=activeFixture();
+        assertReportsWithoutReview(job);
+        long note=propose("add_job_note",Map.of("id",job,"kind","discovery","text","Separate change"));
+        propose("set_job_progress",Map.of("id",job,"percent",25,"reason","Estimated","counted","1/4"));
+        assertEquals("pending",call("get_request",Map.of("id",note)).path("state").asText());
+        assertEquals(2,((List<?>)panel.board(null).get("pending")).size());
+    }
+
+    @Test void activityAutoStartCoversReportsOnly()throws Exception{
+        long planned=create();
+        panel.permissions(1,panel.permissionRevision(1),List.of("create_job","edit_job","update_job_status","set_job_progress"),true);
+        var start=call("create_job",Map.of("title","Auto","plan","Original scope","status","inprogress"));
+        assertEquals("approved",start.path("status").asText());
+        long job=start.path("jobId").asLong();
+        var keep=activity(planned);
+        assertReportsWithoutReview(job);
+        assertEquals(keep,activity(planned));
+        assertEquals("approved",call("update_job_status",Map.of("id",planned,"status","inprogress")).path("status").asText());
+        assertReportsWithoutReview(planned);
+        propose("delete_job",Map.of("id",job));
+        assertTrue(allowed(1,job));
+    }
+
+    // Simulate a report already awaiting review when an older installation is upgraded.
+    private long legacyPendingReport(ObjectNode report){
+        var args=report.deepCopy().put("currentTitle","Work");
+        args.remove("projectId");
+        return db.queryForObject("""
+            insert into panel_requests(actor,operation,args,base,job_id,project_id,activity_key)
+            values ('MCP · 12345678',?,?,?,?,?,?::uuid) returning id
+            """,Long.class,JobActivity.REPORT,args.toString(),latest(),args.get("id").asLong(),
+            report.get("projectId").asLong(),args.get("eventId").asText());
+    }
+
     @Test void activityPlanConflictsPreserveOwnerChangesAndUndo()throws Exception{
         long job=activeFixture();
         var original=activity(job);
         assertEquals("original",original.at("/plans/0/kind").asText());
         var before=original.get("planRevision");
         var pending=propose("edit_job",Map.of("id",job,"plan","Earlier proposal","planRevision",before));
-        var pendingStep=propose(JobActivity.REPORT,report(job));
+        var pendingStep=legacyPendingReport(report(job));
         var staleDone=propose("update_job_status",Map.of("id",job,"status","done","gaps",List.of(),"verify","Original tests","discoveries","None"));
         var correction=Map.of("projectId",1,"action","edit_job","planRevision",before,"revision",selection.revision(),"plan","Narrowed by owner");
         assertEquals(200,owner("jobs/"+job+"/action",correction));
@@ -212,7 +278,7 @@ class PanelTest {
         assertFalse(allowed(1,planned));
         long job=activeFixture();
         var held=report(job);
-        long id=propose(JobActivity.REPORT,held);
+        long id=legacyPendingReport(held);
         long revision=selection.revision();
         assertEquals(id,propose(JobActivity.REPORT,held));
         assertEquals(revision,selection.revision());
@@ -221,8 +287,8 @@ class PanelTest {
         assertEquals("rejected",call(JobActivity.REPORT,held).get("status").asText());
         assertTrue(allowed(1,job));
         var later=report(job);
-        long pending=propose(JobActivity.REPORT,later);
-        var staleProgress=propose(JobActivity.REPORT,report(job));
+        long pending=legacyPendingReport(later);
+        var staleProgress=legacyPendingReport(report(job));
         long previousUndo=latest();
         assertEquals(200,browser("requests/"+pending+"/approve"));
         assertEquals(409,browser("requests/"+staleProgress+"/approve"));
@@ -233,7 +299,7 @@ class PanelTest {
         assertEquals("Original scope",activity(job).get("plan").asText());
         expectEvent(job,"step");
         var after=report(job);
-        var paused=propose(JobActivity.REPORT,after);
+        var paused=legacyPendingReport(after);
         panel.ownerAction(1,job,selection.revision(),"update_job_status",mapper.valueToTree(Map.of("status","paused")));
         assertEquals(409,browser("requests/"+paused+"/approve"));
         rawCall(JobActivity.REPORT,report(job),true);
@@ -243,7 +309,6 @@ class PanelTest {
 
     @Test void activityMilestonesRecoveryAndDelayedDelivery()throws Exception{
         long job=activeFixture();
-        allowReports();
         var first=report(job).put("kind","milestone").put("completed","Verified row counts").put("evidence","rows.csv · 12/12")
             .put("reportedAt",java.time.Instant.now().minusSeconds(300).toString());
         var old=report(job);
@@ -285,7 +350,6 @@ class PanelTest {
 
     @Test void activityConcurrentSessionsHaveOneCommittedHead()throws Exception{
         long id=activeFixture();
-        allowReports();
         var a=report(id);
         var b=report(id).put("step","Inspecting headers");
         String first=session,second=connect();
@@ -393,7 +457,7 @@ class PanelTest {
         var tool=mapper.createObjectNode().put("projectId",1).put("id",job).put("revision",hint.get("revision").asLong())
             .put("kind","tool").put("action","command").put("eventId",UUID.randomUUID().toString());
         rawCall(JobActivity.REPORT,tool,true);
-        long held=propose(JobActivity.REPORT,report(job));
+        long held=legacyPendingReport(report(job));
         db.update("update panel_requests set created_at=now()-interval '11 minutes' where id=?",held);
         allowReports();
         assertTrue(call("check_execution",check).at("/activity/automatic").asBoolean());
@@ -475,7 +539,6 @@ class PanelTest {
 
     @Test void activityRejectsSecretsUnexpectedFieldsAndWrongScopes()throws Exception{
         long job=activeFixture();
-        allowReports();
         var base=activity(job);
         for(String field:List.of("plan","title","status","session","actor","notes","reasoning","prompt","approved"))
             rawCall(JobActivity.REPORT,report(job).put(field,"unexpected"),true);

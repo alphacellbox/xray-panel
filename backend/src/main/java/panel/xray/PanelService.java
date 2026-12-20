@@ -594,6 +594,9 @@ public class PanelService {
                 require(!db.queryForObject("select exists(select 1 from panel_requests where project_id=? and job_id=? and operation=? and state='pending')",
                     Boolean.class,project,job,op),"A step report is already awaiting review");
             }
+            // The execution grant covers public updates. Only tool categories need the extra opt-in above.
+            // Keep the receipt and activity write in this transaction, without a pending alert.
+            return approveAutomatically((Long)queue(op,args,actor).get("requestId"));
         }
         var proposal=queue(op,args,actor);
         // MCP completion is checked before queueing commits, and again at approval.
@@ -611,6 +614,10 @@ public class PanelService {
             selection.alert(project,null,id,"pending",op);
             return proposal;
         }
+        return approveAutomatically(id);
+    }
+
+    private Map<String,Object> approveAutomatically(long id) {
         applyDecision(id,true,"automatic");
         var result=new LinkedHashMap<>(request(id));
         result.put("requestId",id);

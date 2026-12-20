@@ -40,20 +40,24 @@ def check_activity(page, mcp, reconnect, intercept):
     expect(saved_plan).to_have_count(0)
     assert allowed()
     first=report('step','Reading synthetic data')
-    queued=mcp('report_job_activity',first)
-    assert queued['status']=='pending' and view()['current']['kind']=='start'
-    expect(page.locator('.pending')).to_contain_text('Report job activity')
-    approve()
+    receipt=mcp('report_job_activity',first)
+    assert receipt['status']=='approved' and receipt['activityRevision']==view()['revision']
+    assert mcp('get_request',dict(id=receipt['requestId']))['state']=='approved'
     expect(current).to_contain_text(first['step'])
     expect(current).to_contain_text(first['next'])
+    expect(page.locator('.pending')).to_have_count(0)
     assert current.locator('time').get_attribute('datetime')==view()['current']['updatedAt']
     assert allowed()
-    print('Activity review, current step, timestamp and next action passed')
+    print('Activity saved without a second approval; empty inbox, current step, timestamp and next action passed')
 
     page.locator('button.access').click()
+    dialog=page.get_by_role('dialog',name='AI permissions')
+    expect(dialog).to_contain_text('without another approval')
+    expect(dialog).to_contain_text('Automatic tool reporting is off')
     page.get_by_role('button',name='Custom',exact=True).click()
-    expect(page.get_by_label('Report job activity and tool categories')).not_to_be_checked()
+    expect(dialog.get_by_label('Automatically report tool categories')).not_to_be_checked()
     page.get_by_role('button',name='Full',exact=True).click()
+    expect(dialog).to_contain_text('Automatic tool reporting is on')
     page.get_by_role('button',name='Save permissions').click()
     expect(page.locator('button.access')).to_contain_text('Full')
     other=mcp('create_job',dict(title='Other job',plan='Keep this unchanged'))['jobId']

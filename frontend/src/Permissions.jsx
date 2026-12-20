@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 
 const labels={
-  report_job_activity:'Report job activity and tool categories',
+  report_job_activity:'Automatically report tool categories',
   add_gap:'Record gaps',set_job_progress:'Set progress estimates',
   create_job:'Create jobs',edit_job:'Edit job text',update_job_status:'Change job status',delete_job:'Delete jobs',
   add_job_note:'Add general notes',add_blocker:'Add blockers',add_workaround:'Add workarounds',
@@ -42,11 +42,13 @@ export default function Permissions({board,busy,change}) {
         <label><input type="checkbox" role="switch" checked={auto} onChange={e=>setAuto(e.target.checked)}/>
           <strong>Auto mode</strong> — approve starts for new tasks and eligible planned tasks automatically</label>
       </div>
+      <p>Once a job is approved and running, the AI can post steps, milestones and failures without another approval.</p>
       <p>Board changes</p>
       <div className="modes">{modes.map((title,i)=>
         <button key={title} className="ghost" aria-pressed={mode===i} onClick={()=>setMode(i)}>{title}</button>)}</div>
-      <p>{['Review board changes before they apply.','Checked board actions apply immediately. All others need approval.',
-        'All board actions apply immediately, including recoverable job and idea deletion.'][mode]}</p>
+      <p>{['Review board changes before they apply. Automatic tool reporting is off.',
+        'Checked actions apply immediately. Unchecked board changes need approval. Tool categories are shared only when checked.',
+        'All board actions apply immediately, including recoverable job and idea deletion. Automatic tool reporting is on.'][mode]}</p>
       {mode===1 && <div className="access-grid">{actionOptions.map(key=>
         <label key={key}><input type="checkbox" checked={checked.includes(key)}
           onChange={e=>setChecked(e.target.checked?[...checked,key]:checked.filter(k=>k!==key))}/>
