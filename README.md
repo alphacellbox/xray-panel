@@ -1,4 +1,5 @@
 # X-Ray Panel
+<img width="1807" height="946" alt="image" src="https://github.com/user-attachments/assets/a2d95e78-79bf-42ba-8ffd-a578c0b939bd" />
 
 ## Plans and current work
 
