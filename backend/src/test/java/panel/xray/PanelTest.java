@@ -552,7 +552,8 @@ class PanelTest {
         var other=state.active();
         rawCall("get_job_activity",Map.of("projectId",other,"id",job),true);
         rawCall(JobActivity.REPORT,report.deepCopy().put("projectId",other),true);
-        assertEquals(409,mvc.perform(get("/api/jobs/"+job+"/activity?projectId=1")).andReturn().getResponse().getStatus());
+        assertEquals(200,mvc.perform(get("/api/jobs/"+job+"/activity?projectId=1")).andReturn().getResponse().getStatus());
+        assertEquals(400,mvc.perform(get("/api/jobs/"+job+"/activity?projectId="+other)).andReturn().getResponse().getStatus());
         assertEquals(base,call("get_job_activity",Map.of("projectId",1,"id",job)));
         assertEquals("approved",call(JobActivity.REPORT,report).path("status").asText());
         assertTrue(mapper.valueToTree(panel.board(null)).path("activity").isEmpty());
@@ -626,6 +627,16 @@ class PanelTest {
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PANEL_BROWSER_TEST",matches="1")
     void syntheticZoomBrowser(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
         browserFixture(port,"zoom");
+    }
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PANEL_BROWSER_TEST",matches="1")
+    void syntheticTabsBrowser(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
+        browserFixture(port,"tabs");
+    }
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PANEL_BROWSER_TEST",matches="1")
+    void syntheticApprovalsBrowser(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
+        browserFixture(port,"approvals");
     }
     private void browserFixture(int port,String mode)throws Exception{
         var log=java.nio.file.Files.createTempFile("panel-browser-", ".log");
@@ -874,10 +885,19 @@ class PanelTest {
         assertEquals(original+1,panel.permissionRevision(1));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 ()->panel.permissions(1,original,List.of()));
-        panel.switchTo(1L,null,"Separated");
-        assertEquals(0L,panel.permissionRevision(state.active()));
+        long second=panel.switchTo(1L,null,"Separated");
+        assertEquals(0L,panel.permissionRevision(second));
+        // Each tab may save its own current version even if the legacy default changes.
+        panel.permissions(1,original+1,List.of());
+        panel.permissions(second,0,List.of("add_idea"));
+        assertEquals(original+2,panel.permissionRevision(1));
+        assertEquals(1L,panel.permissionRevision(second));
+        assertEquals(List.of(),panel.board(null,1L).get("aiActions"));
+        assertEquals(List.of("add_idea"),panel.board(null,second).get("aiActions"));
         assertThrows(org.springframework.web.server.ResponseStatusException.class,
                 ()->panel.permissions(1,original+1,List.of()));
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                ()->panel.permissions(second,0,List.of()));
     }
 
     @Test void projectPermissionsRespectRevocationAndPendingRequests() throws Exception {
@@ -1576,7 +1596,9 @@ class PanelTest {
         var stale=editFolder(id,"Stale");
         panel.switchTo(1L,null,"QA");
         assertEquals(409,owner(FOLDERS,stale));
-        assertEquals(409,owner(FOLDERS,stale.put("revision",state.revision())));
+        // The original tab can edit after refreshing its revision, regardless of the default project.
+        assertEquals(200,owner(FOLDERS,stale.put("revision",state.revision())));
+        assertEquals("Stale",folders().at("/0/name").asText());
     }
 
     @Test void folderJobTransferInheritsTheDestinationWithoutChangingMembership() throws Exception {
@@ -1720,6 +1742,147 @@ class PanelTest {
         assertEquals(List.of(last,first,last,first),alerts.stream().map(a->a.get("projectId")).toList());
         assertEquals(List.of("delete_project","delete_project","restore_project","restore_project"),
             alerts.stream().map(a->a.get("operation")).toList());
+    }
+
+    @Test void explicitTabReadsWritesAndUndoStayOnTheRequestedProject() throws Exception {
+        long first=activeFixture();
+        long other=panel.switchTo(1L,null,"Other");
+        long second=create(),rev=state.revision();
+        for(long id:List.of(1L,other)) {
+            var response=mvc.perform(get("/api/board?projectId="+id)).andReturn().getResponse();
+            assertEquals(200,response.getStatus());
+            var view=mapper.readTree(response.getContentAsByteArray());
+            long job=id==1 ? first : second;
+            assertEquals(id,view.path("projectId").asLong());
+            assertEquals(job,view.at("/jobs/0/id").asLong());
+            assertEquals(1,view.path("jobs").size());
+            assertTrue(view.path("activity").has(String.valueOf(job)));
+            assertEquals(1,view.path("activity").size());
+            for(var p:view.path("projects"))assertEquals(id==p.get("id").asLong(),p.get("viewing").asBoolean());
+            assertEquals(204,mvc.perform(get("/api/board?projectId="+id+"&since="+rev)).andReturn().getResponse().getStatus());
+            assertEquals(job,panel.history(null,id).getFirst().get("jobId"));
+            assertEquals(job,mapper.readTree(mvc.perform(get("/api/jobs?projectId="+id)).andReturn().getResponse().getContentAsByteArray()).at("/0/id").asLong());
+        }
+        assertEquals(other,state.active());
+        assertEquals(rev,state.revision());
+        assertEquals(409,mvc.perform(get("/api/board?projectId=999999&since="+rev)).andReturn().getResponse().getStatus());
+        assertEquals(409,mvc.perform(get("/api/history?projectId=999999")).andReturn().getResponse().getStatus());
+        var permission=Map.of("projectId",1,"permissionRevision",panel.permissionRevision(1),"actions",List.of("add_idea"));
+        assertEquals(200,owner("ai-permissions",permission));
+        assertEquals(409,owner("ai-permissions",permission));
+        assertEquals(List.of("add_idea"),panel.board(null,1L).get("aiActions"));
+        assertEquals(List.of(),panel.board(null,other).get("aiActions"));
+        var rules=Map.of("projectId",1,"scope","local","version",0,"rules",Map.of("strict",true));
+        assertEquals(200,owner("governance",rules));
+        assertEquals(409,owner("governance",rules));
+        assertTrue(mapper.valueToTree(panel.board(null,1L)).at("/governance/local/strict").asBoolean());
+        assertTrue(mapper.valueToTree(panel.board(null,other)).at("/governance/local").isEmpty());
+        assertEquals(409,owner("governance",Map.of("projectId",other,"revokeJob",first,"version",state.revision())));
+        assertTrue(allowed(1,first));
+        assertEquals(200,owner("governance",Map.of("projectId",1,"revokeJob",first,"version",state.revision())));
+        assertFalse(allowed(1,first));
+        var correction=Map.of("projectId",1,"action","edit_job","plan","Revised scope","planRevision",
+            panel.activity(1,first,null,true).get("planRevision").asLong(),"revision",state.revision());
+        assertEquals(409,owner("jobs/"+second+"/action",correction));
+        assertEquals(200,owner("jobs/"+first+"/action",correction));
+        assertEquals(409,owner("jobs/"+first+"/action",correction));
+        assertEquals("Revised scope",panel.activity(1,first,null,true).get("plan").asText());
+        var event=panel.history(null,1L).getFirst().get("id");
+        assertEquals(409,browser("history/"+event+"/undo?projectId="+other));
+        assertEquals(200,browser("history/"+event+"/undo?projectId=1"));
+        assertEquals(409,browser("history/"+event+"/undo?projectId=1"));
+        assertEquals("Original scope",panel.activity(1,first,null,true).get("plan").asText());
+        assertEquals(200,owner("backlog",Map.of("projectId",1,"title","Tab A","plan","Review")));
+        assertEquals(200,owner("ideas",Map.of("projectId",1,"text","One")));
+        assertEquals(1,panel.ideas(1L).size());
+        assertEquals(0,panel.ideas(other).size());
+        assertEquals(other,state.active());
+        assertEquals(1,call("list_jobs",Map.of("projectId",other)).size());
+        assertEquals(2,call("list_jobs",Map.of("projectId",1)).size());
+    }
+
+    @Test void deletedTabCannotReadOrWriteThroughTheDefaultProject() throws Exception {
+        long first=create();
+        long other=panel.switchTo(1L,null,"New default");
+        var deletion=projectAction("delete",1,"Default Project").put("projectId",1);
+        assertEquals(other,panel.manageProject(deletion));
+        long rev=state.revision();
+        assertEquals(409,mvc.perform(get("/api/board?projectId=1&since="+rev)).andReturn().getResponse().getStatus());
+        assertEquals(409,mvc.perform(get("/api/jobs/"+first+"/activity?projectId=1")).andReturn().getResponse().getStatus());
+        assertEquals(409,owner("ideas",Map.of("projectId",1,"text","Lost")));
+        assertEquals(409,owner("project",Map.of("projectId",1,"name","Unexpected")));
+        assertEquals(409,owner("jobs/"+first+"/action",Map.of("action","archive_job","projectId",1,"revision",rev)));
+        assertEquals(409,owner("ai-permissions",Map.of("projectId",1,"permissionRevision",panel.permissionRevision(1),"actions",List.of())));
+        assertEquals(409,owner("governance",Map.of("projectId",1,"scope","local","version",0,"rules",Map.of("strict",true))));
+        assertEquals(rev,state.revision());
+        var choices=mapper.readTree(mvc.perform(get("/api/projects")).andReturn().getResponse().getContentAsByteArray());
+        assertEquals(1,choices.path("projects").size());
+        assertEquals(other,choices.at("/projects/0/id").asLong());
+        assertFalse(choices.has("jobs"));
+        assertEquals(other,panel.board(null).get("projectId"));
+        assertTrue(panel.ideas(other).isEmpty());
+    }
+
+    @Test void approvalPreviewsUseTheRequestProjectAndKeepDecisionChecks() throws Exception {
+        long job=activeFixture();
+        apply("set_job_progress",Map.of("id",job,"percent",25,"counted","One of four","reason","Fixture"));
+        long edit=propose("edit_job",Map.of("id",job,"plan","Updated plan","title","New name"));
+        long update=propose("set_job_progress",Map.of("id",job,"percent",50,"counted","Two of four","reason","Fixture"));
+        long stop=propose("update_job_status",Map.of("id",job,"status","paused"));
+        long other=panel.switchTo(1L,null,"Other board");
+        var pending=mapper.valueToTree(panel.board(null,other)).get("pending");
+        assertEquals(3,pending.size());
+        assertEquals(pending,mapper.valueToTree(panel.board(null,1L)).get("pending"));
+        for(var item:pending){
+            assertEquals(1,item.get("projectId").asLong());
+            assertEquals("Default Project",item.get("projectName").asText());
+            assertEquals("Work",item.get("currentTitle").asText());
+            assertEquals(job,item.at("/args/id").asLong());
+            assertTrue(item.get("authorized").asBoolean());
+            assertFalse(item.has("jobNotes"));
+        }
+        assertEquals("Original scope",pending.at("/0/currentPlan").asText());
+        assertEquals("Updated plan",pending.at("/0/args/plan").asText());
+        assertTrue(pending.at("/1/currentPlan").isNull());
+        assertEquals(25,pending.at("/1/currentPercent").asInt());
+        assertEquals(50,pending.at("/1/args/percent").asInt());
+        assertEquals("running",pending.at("/2/currentStatus").asText());
+        assertEquals("paused",pending.at("/2/resultStatus").asText());
+        assertTrue(allowed(1,job));
+        assertEquals(409,browser("requests/"+edit+"/approve?projectId="+other));
+        assertEquals(200,browser("requests/"+update+"/reject?projectId=1"));
+        assertEquals(200,browser("requests/"+edit+"/approve?projectId=1"));
+        assertFalse(allowed(1,job));
+        var latest=mapper.valueToTree(panel.board(null,other)).at("/pending/0");
+        assertEquals(stop,latest.get("id").asLong());
+        assertFalse(latest.get("authorized").asBoolean());
+        assertEquals("New name",latest.get("currentTitle").asText());
+        assertEquals("Work",latest.at("/args/currentTitle").asText());
+        assertEquals(200,browser("requests/"+stop+"/approve?projectId=1"));
+        assertTrue(call("list_jobs",Map.of()).isEmpty());
+        assertEquals("paused",call("list_jobs",Map.of("projectId",1)).at("/0/status").asText());
+    }
+
+    @Test void approvalPreviewDoesNotChangeBlockersOrWorkarounds() throws Exception {
+        long job=create();
+        apply("add_blocker",Map.of("id",job,"text","Waiting"));
+        String blocker=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
+        apply("add_workaround",Map.of("id",job,"blockerId",blocker,"outcome","partial","text","Temporary"));
+        apply("update_job_status",Map.of("id",job,"status","done","verify","Checked","discoveries","None","gaps",List.of()));
+        var before=call("list_jobs",Map.of());
+        String attempt=before.at("/0/notes/1/id").asText();
+        long failed=propose("update_workaround",Map.of("id",job,"workaroundId",attempt,"outcome","failed"));
+        var preview=mapper.valueToTree(panel.board(null)).at("/pending/0");
+        assertEquals("partial",preview.get("currentOutcome").asText());
+        assertEquals("blocked",preview.get("resultStatus").asText());
+        assertEquals(before,call("list_jobs",Map.of()));
+        assertEquals(200,browser("requests/"+failed+"/approve?projectId=1"));
+        assertEquals("blocked",call("list_jobs",Map.of()).at("/0/status").asText());
+        long resolve=propose("resolve_blocker",Map.of("id",job,"blockerId",blocker,"resolution","Fixed"));
+        assertEquals("inprogress",mapper.valueToTree(panel.board(null)).at("/pending/0/resultStatus").asText());
+        assertEquals(200,browser("requests/"+resolve+"/approve?projectId=1"));
+        assertEquals("inprogress",call("list_jobs",Map.of()).at("/0/status").asText());
+        assertFalse(allowed(1,job));
     }
 
     @Test void projectSeparationAndStaleWrites() throws Exception {

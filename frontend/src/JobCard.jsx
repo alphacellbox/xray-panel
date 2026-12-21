@@ -175,13 +175,13 @@ export default function JobCard({ job, editor, action, busy, onDragStart, onDrag
   const updated = job.updatedAt;
 
   return (
-    <JobArticle job={job} openMove={openMove} openZoom={openZoom} draggable={!busy && !parked} onDragStart={onDragStart} onDragEnd={onDragEnd} className="job-card">
+    <JobArticle job={job} openMove={openMove} openZoom={openZoom} draggable={!busy && !parked} onDragStart={onDragStart} onDragEnd={onDragEnd} className="job-card job-card--board">
       <div className="job-card__top">
         {!parked && <span className={`job-card__status job-card__status--${String(job.status || 'open').toLowerCase().replace(/[^a-z0-9_-]/g, '')}`} aria-label={`Status: ${statusLabel(job.status) || 'Open'}`} />}
         <span className="job-card__index">{'#'+job.id}</span>
-        <div className="job-card__heading"><h3>{job.title}</h3>{!expanded && <p>{job.plan}</p>}</div>
         <ZoomButton job={job} openZoom={openZoom}/>
       </div>
+      <div className="job-card__heading"><h3>{job.title}</h3>{!expanded && <p>{job.plan}</p>}</div>
       {job.activity && <ActivitySummary job={job} now={now}/>}
       <Progress job={job}/>
       <div className="job-card__meta">

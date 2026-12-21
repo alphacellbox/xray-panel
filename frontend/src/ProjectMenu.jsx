@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import ProjectFolders from './ProjectFolders'
+import { projectUrl } from './panel'
 
 const titles = { rename: 'Rename project', folders: 'Project folders', delete: 'Delete project', restore: 'Deleted projects' }
 
@@ -81,6 +82,11 @@ export default function ProjectMenu({ board, busy, change }) {
     {open && <div className="project-menu" role="menu" id="project-menu" aria-label="Project actions" ref={menu} onKeyDown={onKey}>
       <button role="menuitem" tabIndex={-1} onClick={() => begin('rename')}>Rename project</button>
       {board.folders && <button role="menuitem" tabIndex={-1} onClick={() => begin('folders')}>Project folders</button>}
+      <button role="menuitem" tabIndex={-1} onClick={() => {
+        setStartAt(null)
+        trigger.current.focus({preventScroll:true})
+        window.open(projectUrl(project.id), '_blank', 'noopener,noreferrer')
+      }}>Open in new tab</button>
       <button role="menuitem" tabIndex={-1} onClick={() => begin('restore')}>Deleted projects ({board.deletedProjects.length})</button>
       <button role="menuitem" tabIndex={-1} className="remove" disabled={!next} onClick={() => begin('delete')}>Delete project</button>
       {!next && <small>Create another project before deleting this one.</small>}

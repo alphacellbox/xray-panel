@@ -24,10 +24,14 @@ public class JobController {
         return Map.of("app","xray-panel","revision",boardState.revision());
     }
     @GetMapping("/jobs")
-    public List<Job> list(){return jobs.findByProjectIdOrderByIdDesc(boardState.active());}
+    public List<Job> list(@RequestParam(required=false) Long projectId){
+        return jobs.findByProjectIdOrderByIdDesc(boardState.resolve(projectId));
+    }
+    @GetMapping("/projects")
+    public Map<String,Object> projects(){return panel.projectChoices();}
     @GetMapping("/board")
-    public ResponseEntity<Map<String,Object>> board(@RequestParam(required=false) Long since){
-        var result=panel.board(since);
+    public ResponseEntity<Map<String,Object>> board(@RequestParam(required=false) Long since,@RequestParam(required=false) Long projectId){
+        var result=panel.board(since,projectId);
         return result==null?ResponseEntity.noContent().build():ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(result);
     }
     @GetMapping("/alerts")
@@ -76,16 +80,16 @@ public class JobController {
     }
 
     @PostMapping("/project")
-    public void changeProject(@RequestBody ProjectInput input,@RequestHeader("Origin") String origin,
+    public Map<String,Long> changeProject(@RequestBody ProjectInput input,@RequestHeader("Origin") String origin,
             @RequestHeader("X-Panel-Action") String header){
         browser(origin,header);
-        panel.switchTo(input.projectId(),input.targetProjectId(),input.name());
+        return Map.of("projectId",panel.switchTo(input.projectId(),input.targetProjectId(),input.name()));
     }
     @PostMapping("/project/manage")
-    public void manageProject(@RequestBody com.fasterxml.jackson.databind.JsonNode input,
+    public Map<String,Long> manageProject(@RequestBody com.fasterxml.jackson.databind.JsonNode input,
             @RequestHeader("Origin") String origin,@RequestHeader("X-Panel-Action") String header){
         browser(origin,header);
-        panel.manageProject(input);
+        return Map.of("projectId",panel.manageProject(input));
     }
     @PostMapping("/project/folder")
     public void manageFolder(@RequestBody com.fasterxml.jackson.databind.JsonNode input,
@@ -131,9 +135,9 @@ public class JobController {
     }
 
     @PostMapping("/history/{id}/undo")
-    public void undo(@PathVariable long id,@RequestHeader("Origin") String origin,
+    public void undo(@PathVariable long id,@RequestParam(required=false) Long projectId,@RequestHeader("Origin") String origin,
             @RequestHeader("X-Panel-Action") String header){
         browser(origin,header);
-        panel.undo(id);
+        panel.undo(id,projectId);
     }
 }

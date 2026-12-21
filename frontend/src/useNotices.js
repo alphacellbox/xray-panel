@@ -120,9 +120,13 @@ export function useNotices(board,offline,error) {
   },[canPlay,dismiss,flush,mode,volume])
   useEffect(()=>{
     const previous=prior.current
-    prior.current={board,offline,error}
-    queued.current=queued.current.filter(id=>board?.pending.some(p=>p.id===id))
-    if(!board?.pending.length)hidden.current=false
+    // A tab changing views briefly has no board. Keep the shared inbox baseline
+    // so existing requests aren't announced again when its next view loads.
+    prior.current={board:board ?? previous.board,offline,error}
+    if(board){
+      queued.current=queued.current.filter(id=>board.pending.some(p=>p.id===id))
+      if(!board.pending.length)hidden.current=false
+    }
     const events=board?.alertCursor==null || !previous.board ? changes(previous.board,board) : []
     if(offline && !previous.offline) events.push({title:'Panel offline',detail:'Retrying the connection…',tone:'danger'})
     if(!offline && previous.offline) events.push({title:'Back online',detail:'Panel connected',tone:'good'})

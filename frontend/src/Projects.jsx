@@ -2,10 +2,34 @@ import { useState } from 'react'
 import ProjectMenu from './ProjectMenu'
 import { projectGroups } from './projectGroups'
 
-export function Projects({board, busy, change}) {
+export function Projects({board, busy, change, openProject, projects, folders, project, unavailable, serverProject}) {
+  const groups = projectGroups(projects, folders)
+  const selected = !unavailable && projects.some(p=>p.id===project) ? project : ''
+  return <section className="project-row" aria-label="Project controls">
+    {unavailable && <p className="error" role="alert">{serverProject
+      ? `The server returned project #${serverProject} for this link to #${project}. Choose #${serverProject} below or update the panel server to open projects independently.`
+      : project ? `Project #${project} is unavailable or was deleted. Choose another project.` : 'Invalid project link. Choose another project.'}</p>}
+    <div className="project-chooser">
+      <label className="project-picker">
+        <span>Viewing Project</span>
+        <select disabled={!projects.length || (busy && !!board)} value={selected}
+          onChange={e=>openProject(Number(e.target.value))}>
+          {selected==='' && <option disabled value="">{unavailable ? 'Choose a project' : 'Loading…'}</option>}
+          {groups.map(group => {
+            const options = group.projects.map(p => <option key={p.id} value={p.id}>#{p.id} — {p.name}</option>)
+            return group.label ? <optgroup key={group.id} label={group.label}>{options}</optgroup> : options
+          })}
+        </select>
+      </label>
+      {board?.deletedProjects && <ProjectMenu key={project} board={board} busy={busy} change={change}/>}
+    </div>
+    {board && <NewProject key={project} board={board} busy={busy} change={change}/>}
+  </section>
+}
+
+function NewProject({board, busy, change}) {
   const [creating,setCreating] = useState(false)
   const [name,setName] = useState('')
-  const groups = projectGroups(board.projects, board.folders)
   const parent = board.folders?.find(folder => folder.projectIds.includes(board.projectId))
   const reserved = creating && board.deletedProjects?.some(p=>p.name.toLowerCase()===name.trim().toLowerCase())
   async function create(e) {
@@ -15,23 +39,9 @@ export function Projects({board, busy, change}) {
       setName('')
     }
   }
-  return <section className="project-row" aria-label="Project controls">
-    <div className="project-chooser">
-      <label className="project-picker">
-        <span>Viewing Project</span>
-        <select disabled={busy} value={board.projectId}
-          onChange={e=>change('/project',{targetProjectId:Number(e.target.value)})}>
-          {groups.map(group => {
-            const options = group.projects.map(p => <option key={p.id} value={p.id}>{p.name}</option>)
-            return group.label ? <optgroup key={group.id} label={group.label}>{options}</optgroup> : options
-          })}
-        </select>
-      </label>
-      {board.deletedProjects && <ProjectMenu board={board} busy={busy} change={change}/>}
-    </div>
+  return <>
     <button type="button" className="ghost" disabled={busy} aria-expanded={creating}
       onClick={()=>setCreating(!creating)}>{creating?'Cancel':'+ New project'}</button>
-    <small>#{board.projectId}</small>
     {parent && <small className="project-folder-name" title={parent.name}>Folder: {parent.name}</small>}
     {creating && <form onSubmit={create}>
       <input autoFocus aria-label="Project name" placeholder="Project name" value={name}
@@ -40,7 +50,7 @@ export function Projects({board, busy, change}) {
       {reserved &&
         <small>That name is reserved. Open ⋯ → Deleted projects to restore it.</small>}
     </form>}
-  </section>
+  </>
 }
 
 export function Ideas({board, busy, change}) {
@@ -85,7 +95,7 @@ export function Ideas({board, busy, change}) {
           </div>
           <div className="actions">
             {view==='Deleted' ? <>
-              <button className="ghost" disabled={busy} onClick={()=>change(`/history/${idea.historyId}/undo`,{})}>Undo delete</button>
+              <button className="ghost" disabled={busy} onClick={()=>change(`/history/${idea.historyId}/undo?projectId=${board.projectId}`,{})}>Undo delete</button>
               <button className="ghost danger" disabled={busy} onClick={()=>act(idea,'purge_idea')}>Delete permanently</button>
             </> : <>
               <button className="ghost" disabled={busy} onClick={()=>act(idea,view==='Active'?'archive_idea':'restore_idea')}>{view==='Active'?'Archive':'Restore'}</button>

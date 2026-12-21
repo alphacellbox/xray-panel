@@ -1,0 +1,26 @@
+.pending > summary {display:block; list-style:none; padding-right:12px; border-radius:6px; white-space:normal;}
+.pending > summary::-webkit-details-marker {display:none}
+.pending > summary:focus-visible {outline:2px solid #a3ccff; outline-offset:4px}
+.approval-head, .approval-line {display:flex; flex-wrap:wrap; align-items:center; gap:6px 12px; min-width:0}
+.approval-head > *, .approval-line > * {min-width:0; max-width:100%}
+.approval-head strong {flex:1 1 18rem; margin:0; font-size:.94rem; color:#f0f5ff}
+.approval-head .project-badge {margin:0}
+.approval-type {display:inline-flex; align-items:center; gap:6px; font-weight:750; background:#101928; border-radius:6px; padding:3px 8px; box-shadow:inset 0 0 0 1px currentColor}
+.approval-type[data-type=Create] {color:#79efb6}
+.approval-type[data-type=Edit] {color:#8dc4ff}
+.approval-type[data-type=Start] {color:#d7adff}
+.approval-type[data-type=Update] {color:#ffe079}
+.approval-type[data-type=Delete] {color:#ff9fa9}
+.approval-type[data-type=Permissions] {color:#ffb174}
+.approval-line {margin-top:6px; color:#c6d5ee}
+.approval-change {color:#e1edff; font-weight:650}
+.approval-impact {color:#cee0f6}
+.approval-toggle {display:inline-flex; align-items:center; gap:6px; margin-left:auto; color:#afcbf8; font-size:.81rem; font-weight:600}
+.approval-toggle span {font-size:1.1rem; line-height:1}
+.pending[open] .approval-toggle span {transform:rotate(180deg)}
+.approval-body {border-top:1px solid #394862; margin-top:12px; padding:12px 12px 0 0}
+.approval-body .approval-head {margin-bottom:10px}
+@media(max-width:640px) {
+  .approval-head strong, .approval-impact {flex-basis:100%}
+  .approval-head, .approval-line {gap:6px 8px}
+}

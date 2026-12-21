@@ -17,7 +17,7 @@ test('reconnect requests a full board even when the saved revision has not chang
   await panel.refresh()
   assert.ok(view.offline)
   await panel.refresh()
-  assert.deepEqual(calls,['/board','/board?since=2','/board'])
+  assert.deepEqual(calls,['/board','/board?projectId=1&since=2','/board?projectId=1'])
   assert.equal(view.offline,false)
   assert.equal(view.board.activity[14].revision,3)
 })

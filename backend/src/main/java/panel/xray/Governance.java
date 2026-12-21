@@ -55,7 +55,7 @@ public class Governance {
     public void save(JsonNode body) {
         boardState.lock();
         long project=PanelService.number(body,"projectId");
-        conflict(project!=boardState.active());
+        boardState.requireOpen(project);
         if(!body.path("version").isIntegralNumber() || !body.path("version").canConvertToLong())
             throw new IllegalArgumentException();
         long version=body.path("version").asLong();

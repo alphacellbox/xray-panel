@@ -2,6 +2,8 @@ package panel.xray;
 
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 /** Shared transaction boundary for the dashboard, project switches and approval decisions. */
 @Service
@@ -13,12 +15,22 @@ public class BoardState {
     void lock() {
         db.queryForObject("select revision from panel_state where id=1 for update",Long.class);
     }
+    // Initial view for a bare URL and older clients. A tab never needs to change it to navigate.
     long active() {
         return db.queryForObject("select active_project from panel_state where id=1",Long.class);
     }
+    private boolean available(Long id) {
+        return id!=null && Boolean.TRUE.equals(db.queryForObject(
+            "select exists(select 1 from panel_projects where id=? and deleted_at is null)",Boolean.class,id));
+    }
+    // Call under the board lock for writes. Never redirect a stale gesture to another project.
+    long requireOpen(Long id) {
+        if(!available(id))throw new ResponseStatusException(HttpStatus.CONFLICT,"Project unavailable");
+        return id;
+    }
     long resolve(Long requested) {
         if(requested==null)return active();
-        if(!db.queryForObject("select exists(select 1 from panel_projects where id=? and deleted_at is null)",Boolean.class,requested))
+        if(!available(requested))
             throw new IllegalArgumentException("Unknown project. Use list_projects.");
         return requested;
     }

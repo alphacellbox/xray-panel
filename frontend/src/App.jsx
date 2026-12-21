@@ -19,8 +19,15 @@ import './App.css'
 import { filters, matches, filteredJobs, toggleFilter } from './filters'
 
 export default function App() {
-  const [{ board, error, offline, changing }, publish] = useState({})
-  const [panel] = useState(()=>createPanel(request,publish))
+  const [{ board, error, offline, changing, unavailable, projects = [], folders, project, serverProject }, publish] = useState({})
+  const [panel] = useState(()=>createPanel(request,publish,window))
+  const projectName = board?.projects.find(project=>project.id===board.projectId)?.name
+  useEffect(()=>{
+    if(!projectName)return
+    const original = document.title
+    document.title = projectName
+    return ()=>{document.title = original}
+  },[projectName])
   const {notice,dismiss,announce,sound,toggleSound,alerts}=useNotices(board,offline,error)
   const [now,setNow] = useState(Date.now)
   const [choice,setChoice] = useState({})
@@ -104,6 +111,7 @@ export default function App() {
     setDrag(null)
     setTarget('')
   }
+  if (drag && drag.project!==board?.projectId) endDrag()
   function startDrag(e,job){
     if(busy || e.target.closest('button,input,select,textarea,form')){e.preventDefault();return}
     e.dataTransfer.effectAllowed='move'
@@ -134,9 +142,10 @@ export default function App() {
   }
   useEffect(()=>{
     panel.refresh()
+    window.addEventListener('popstate',panel.followHistory)
     const refresh = setInterval(()=>panel.refresh(),3000)
     const clock = setInterval(()=>setNow(Date.now()),15000)
-    return ()=>{clearInterval(refresh);clearInterval(clock)}
+    return ()=>{window.removeEventListener('popstate',panel.followHistory);clearInterval(refresh);clearInterval(clock)}
   },[panel])
   return <>
     <Starfield/>
@@ -151,11 +160,12 @@ export default function App() {
           <AlertSettings {...alerts}/>
         </div>
       </header>
-      {board && <Projects key={'project-'+board.projectId} board={board} busy={busy} change={change}/>}
+      <Projects board={board} busy={busy} change={change} openProject={panel.open}
+        projects={projects} folders={folders} project={project} unavailable={unavailable} serverProject={serverProject}/>
       {offline && <p className="error" role="alert">⚠ Panel offline. Displayed information may be outdated. Retrying…</p>}
       {error && <p className="error" role="alert">⚠ {error} <button className="ghost" onClick={panel.dismiss}>Dismiss</button></p>}
       {board && <Activity key={'activity-'+board.projectId} board={board} announce={announce} refresh={panel.refresh} saving={busy} onApproved={approved}/>}
-      <nav className="filters" aria-label="Project views">
+      {board && <><nav className="filters" aria-label="Project views">
         {Object.entries(filters).map(([key,label])=>
           <button key={key} className={'filter '+key} aria-pressed={key ? active.includes(key) : !active.length} onClick={()=>setFilter(key)}>
             {label} <b>{count(key)}</b>
@@ -220,7 +230,7 @@ export default function App() {
       </div></StatusMoves>}
       {zoomed && <JobZoom job={zoomed} editor={editorFor(zoomed)} {...cardProps} zoom={zoom} close={closeZoom} error={error}>
         {moveMenu}
-      </JobZoom>}
+      </JobZoom>}</>}
     </main>
     {!zoomed && moveMenu}
   </>

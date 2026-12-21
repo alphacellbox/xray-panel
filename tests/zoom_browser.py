@@ -62,7 +62,36 @@ def check_zoom(page, mcp):
     button=card.get_by_role('button',name=f'Zoom in on job #{job}',exact=True)
     dialog=page.locator('dialog.job-zoom')
     close=dialog.get_by_role('button',name='Close',exact=True)
+
+    def check_card_width(target):
+        original=page.viewport_size
+        try:
+            # The 300px card needs 346px of page content including both gutters.
+            # Desktop scrollbars reserve space; mobile overlay scrollbars do not.
+            page.set_viewport_size(dict(width=346,height=720))
+            expect(target.locator('.job-card__heading p')).to_be_visible()
+            scrollbar=page.evaluate('innerWidth-document.documentElement.clientWidth')
+            if scrollbar:
+                page.set_viewport_size(dict(width=346+scrollbar,height=720))
+            assert page.evaluate('document.documentElement.clientWidth')==346
+            layout=target.evaluate('''card=>{
+                const rect=selector=>card.querySelector(selector).getBoundingClientRect();
+                const title=rect('h3'), preview=rect('.job-card__heading p'), zoom=rect('.job-card__zoom');
+                const h=card.querySelector('h3');
+                return {width:card.getBoundingClientRect().width, text:title.width,
+                    aligned:title.x===preview.x && title.width===preview.width && title.x===rect('.job-card__meta').x,
+                    below:title.top>=Math.max(zoom.bottom,rect('.job-card__index').bottom),
+                    fits:h.scrollHeight<=h.clientHeight+1 && card.scrollWidth<=card.clientWidth+1,
+                    font:getComputedStyle(h).fontSize};
+            }''')
+            assert layout['width']==300 and layout['text']>=270 and layout['font']=='14px',layout
+            assert layout['aligned'] and layout['below'] and layout['fits'],layout
+            print(f"Card: {layout['width']}px, text: {layout['text']}px, scrollbar: {scrollbar}px")
+        finally:
+            page.set_viewport_size(original)
+
     expect(card.locator('.work-summary')).to_contain_text('Totals checked')
+    check_card_width(card)
     for name in ('blocker','workaround'):
         page.locator('button.'+name).click()
     expect(page.locator('.match-summary')).to_contain_text('1 of 1')
@@ -199,6 +228,7 @@ def check_zoom(page, mcp):
     assert not allowed()
     parked=approved('create_job',title='Parked job',plan='Check the archive',status='backlog')['jobId']
     page.locator('button.backlog').click()
+    check_card_width(page.locator(f'[data-job="{parked}"]'))
     page.locator(f'[data-job="{parked}"] h3').click()
     dialog.get_by_role('button',name='Move to Planned').click()
     expect(dialog).to_have_count(0)

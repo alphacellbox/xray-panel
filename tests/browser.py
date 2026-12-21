@@ -1,6 +1,7 @@
 """Run only from PanelTest with its synthetic PostgreSQL schema and random HTTP port."""
 from pathlib import Path
 import sys, json, urllib.request
+from urllib.parse import urlsplit, parse_qs
 from playwright.sync_api import sync_playwright, expect
 
 port = int(sys.argv[1])
@@ -32,23 +33,28 @@ with sync_playwright() as p:
     page.on('console',lambda m:print(m.type,m.text[:170]) if m.type=='error' else None)
     page.on('response',lambda r:print('response',r.url[:100],r.status))
     page.on('requestfailed',lambda r:errors.append((r.url[:100],r.failure)))
+    before_api={}
     def intercept(route):
         url=route.request.url
         # Serve the browser and API on one intercepted origin. Forward only
         # synthetic requests to the random-port Spring test server.
         if url.startswith('http://localhost:5173/api/'):
+            # Keep each request in a single route handler, including deliberate
+            # stale writes. Page-to-context fallback can reach the real origin.
+            hook=before_api.pop((route.request.method,urlsplit(url).path),None)
+            if hook:hook(route.request)
             headers={**route.request.headers,'origin':'http://localhost:5173'}
-            response=route.fetch(url=base+url.split('5173')[1],headers=headers,timeout=5000)
+            response=route.fetch(url=base+url.removeprefix('http://localhost:5173'),headers=headers,timeout=5000)
             return route.fulfill(response=response)
         if url.startswith('http://localhost:5173/'):
-            path=(dist/(url.split('5173/')[1] or 'index.html')).resolve()
+            path=(dist/(urlsplit(url).path.lstrip('/') or 'index.html')).resolve()
             if path.is_relative_to(dist) and path.is_file():
                 if path.suffix=='.js':
                     bundle=path.read_text(encoding='utf-8').replace('http://127.0.0.1:8090/api','http://localhost:5173/api')
                     return route.fulfill(body=bundle,content_type='application/javascript')
                 return route.fulfill(path=path)
         route.abort()
-    page.route('**/*',intercept)
+    context.route('**/*',intercept) # Includes the first navigation of a newly opened tab.
     confirmations=[]
     decisions=[]
     page.on('request',lambda r: decisions.append(r.url) if r.method=='POST' and '/api/requests/' in r.url else None)
@@ -56,9 +62,15 @@ with sync_playwright() as p:
         confirmations.append(dialog.message)
         dialog.accept()
     page.on('dialog',confirm)
-    if sys.argv[2:] in (['activity'],['zoom']):
+    if sys.argv[2:] in (['activity'],['zoom'],['tabs'],['approvals']):
         connect()
-        if sys.argv[2]=='zoom':
+        if sys.argv[2]=='tabs':
+            from tabs_browser import check_tabs
+            check_tabs(page,mcp,intercept)
+        elif sys.argv[2]=='approvals':
+            from approvals_browser import check_approvals
+            check_approvals(page,mcp,intercept)
+        elif sys.argv[2]=='zoom':
             from zoom_browser import check_zoom
             check_zoom(page,mcp)
         else:
@@ -90,7 +102,17 @@ with sync_playwright() as p:
 
     expect(page.locator('button.finished')).to_be_visible()
     expect(page.get_by_text('Drag cards to change status',exact=False)).to_have_count(0)
-    expect(page.locator('.project-row > small')).to_have_text('#1')
+    picker=page.get_by_role('combobox',name='Viewing Project')
+    expect(page.locator('.project-row > small')).to_have_count(0)
+    expect(picker.locator('option:checked')).to_have_text('#1 — Default Project')
+    expect(page).to_have_title('Default Project')
+    def check_project_options():
+        projects=mcp('list_projects',{})
+        options=picker.locator('option')
+        expect(options).to_have_count(len(projects))
+        actual=options.evaluate_all('items=>items.map(item=>[item.value,item.label])')
+        expected=[[str(p['id']),f"#{p['id']} — {p['name']}"] for p in projects]
+        assert sorted(actual)==sorted(expected),actual
     project_actions=page.get_by_role('button',name='Project actions',exact=True)
     project_menu=page.get_by_role('menu',name='Project actions')
     project_actions.press('Enter')
@@ -170,7 +192,7 @@ with sync_playwright() as p:
     print('delete and undo passed')
     refused=mcp('edit_job',dict(id=job,title='Declined'))
     page.locator('.pending summary').first.click()
-    page.get_by_role('button',name='Decline',exact=True).click()
+    page.get_by_role('button',name='Reject',exact=True).click()
     expect(page.locator('.pending')).to_have_count(0)
     assert mcp('get_request',dict(id=refused['requestId']))['state']=='rejected'
     assert mcp('list_jobs',{})[0]['title']=='Synthetic job'
@@ -237,7 +259,7 @@ with sync_playwright() as p:
         expect(page.locator('button.access')).to_contain_text(mode)
     permissions('Custom')
     page.locator('.pending summary').first.click()
-    page.get_by_role('button',name='Decline',exact=True).click()
+    page.get_by_role('button',name='Reject',exact=True).click()
     expect(page.locator('.pending')).to_have_count(0)
     assert mcp('add_idea',dict(text='Approved directly'))['status']=='approved'
     expect(page.locator('button.idea b')).to_have_text('2')
@@ -320,15 +342,31 @@ with sync_playwright() as p:
     expect(page.locator('article')).to_have_count(0)
     expect(page.locator('button.idea b')).to_have_text('0')
     expect(page.locator('.selected-count')).to_have_count(0)
-    picker=page.get_by_role('combobox',name='Viewing Project')
     second=int(picker.input_value())
+    expect(page).to_have_title('Second')
+    check_project_options()
+    switches=[]
+    def record_switch(request):
+        if request.method=='POST' and request.url.endswith('/api/project'):
+            switches.append('unexpected POST')
+        if urlsplit(request.url).path=='/api/board':
+            query=parse_qs(urlsplit(request.url).query)
+            if 'since' not in query:switches.append(query.get('projectId'))
+    page.on('request',record_switch)
+    picker.click()
+    page.keyboard.press('Escape')
+    expect(picker).to_have_value(str(second))
+    assert not switches,switches
     picker.select_option(value='1')
     expect(page.locator(f'article[data-job="{job}"] .job-card__zoom')).to_be_visible()
+    page.remove_listener('request',record_switch)
+    assert switches==[['1']],switches
+    expect(page).to_have_title('Default Project')
     original=mcp('list_jobs',{'projectId':1})
     label=f'Second (#{second})'
     assert page.evaluate('window.desktopAlerts')==[]
     page.evaluate('window.simulateHidden=true')
-    for decision,state in [('Approve','approved'),('Decline','rejected')]:
+    for decision,state in [('Approve','approved'),('Reject','rejected')]:
         proposal=mcp('create_job',dict(projectId=second,title=decision+' across boards',plan='Scope test'))
         item=page.locator('.pending').filter(has_text=decision+' across boards')
         expect(item.locator('.project-badge')).to_have_text(label)
@@ -407,6 +445,7 @@ with sync_playwright() as p:
     print('equal heights, wrapped layouts and low cross-column drop passed')
     assert mcp('list_jobs',dict(status='paused'))[0]['id']==job
     page.reload(wait_until='domcontentloaded')
+    expect(page).to_have_title('Default Project')
     expect(page.locator('.paused .job-card__badge').first).to_have_text('On pause')
     expect(page.locator('.paused .job-card__zoom')).to_be_visible()
     page.locator('.paused .job-card__expand').click()
@@ -459,15 +498,15 @@ with sync_playwright() as p:
     expect(page.locator('.blocked article')).to_have_count(1)
     queued=mcp('update_job_status',dict(id=job,status='done',gaps=[],verify='Synthetic check',discoveries='None'))
     addition=mcp('add_blocker',dict(id=job,text='Second blocker'))
-    entry=page.locator('.pending').filter(has_text='#'+str(addition['requestId'])+' ·')
+    entry=page.locator(f'.pending[data-request="{addition["requestId"]}"]')
     entry.locator('summary').click()
     entry.get_by_role('button',name='Approve',exact=True).click()
     expect(page.locator('.blocked article')).to_contain_text('2 open')
-    pending_done=page.locator('.pending').filter(has_text='#'+str(queued['requestId'])+' ·')
+    pending_done=page.locator(f'.pending[data-request="{queued["requestId"]}"]')
     pending_done.locator('summary').click()
     expect(pending_done.get_by_role('button',name='Approve',exact=True)).to_be_disabled()
     expect(pending_done).to_contain_text('Done unavailable')
-    pending_done.get_by_role('button',name='Decline',exact=True).click()
+    pending_done.get_by_role('button',name='Reject',exact=True).click()
     expect(page.locator('.pending')).to_have_count(0)
     page.locator('.blocked article h3').drag_to(page.locator('.done .empty'))
     expect(page.locator('.blocked article')).to_have_count(1)
@@ -540,7 +579,8 @@ with sync_playwright() as p:
     expect(page.locator('.done article')).to_have_count(0)
     assert mcp('list_jobs',{})==[]
     page.locator('button.idea').click()
-    picker.select_option(label='Second')
+    picker.select_option(label=f'#{second} — Second')
+    expect(page).to_have_title('Second')
     expect(page.locator('button.idea b')).to_have_text('0')
     page.locator('button.idea').click()
     page.get_by_label('New idea').fill('Another idea')
@@ -666,7 +706,7 @@ with sync_playwright() as p:
     folder_button('Create folder').click()
     expect(folders).to_have_count(0)
     assert group_names()==['Folder: Other site','Folder: Website']
-    expect(picker.locator('optgroup').first.locator('option')).to_have_text('Default Project')
+    expect(picker.locator('optgroup').first.locator('option')).to_have_text('#1 — Default Project')
     expect(picker).to_have_value(str(second))
     show_folders()
     folder_button('Edit Other site').click()
@@ -679,6 +719,7 @@ with sync_playwright() as p:
     folder_button('Save changes').click()
     expect(folders).to_have_count(0)
     assert group_names()==['Folder: Website','Ungrouped']
+    check_project_options()
     show_folders()
     folder_button('Remove Empty group').click()
     expect(folder_button('Cancel')).to_be_focused()
@@ -703,7 +744,8 @@ with sync_playwright() as p:
     new_name.fill('  Renamed QA  ')
     new_name.press('Enter')
     expect(rename).to_have_count(0)
-    expect(picker.locator('option:checked')).to_have_text('Renamed QA')
+    expect(page).to_have_title('Renamed QA')
+    expect(picker.locator('option:checked')).to_have_text(f'#{second} — Renamed QA')
     expect(picker).to_have_value(str(second))
     assert mcp('list_jobs',{'projectId':second})==saved_jobs
     for width in (1450,810,360,320):
@@ -721,6 +763,7 @@ with sync_playwright() as p:
     project_option('Delete project')
     remove.get_by_role('button',name='Delete project').click()
     expect(picker).to_have_value('1')
+    expect(page).to_have_title('Default Project')
     expect(picker.locator('option')).to_have_count(1)
     assert group_names()==['Ungrouped']
     show_folders()
@@ -742,7 +785,8 @@ with sync_playwright() as p:
     assert recover.evaluate('el=>el.scrollWidth<=el.clientWidth')
     recover.get_by_role('button',name='Restore and open').click()
     expect(picker).to_have_value(str(second))
-    expect(picker.locator('option:checked')).to_have_text('Renamed QA')
+    expect(page).to_have_title('Renamed QA')
+    expect(picker.locator('option:checked')).to_have_text(f'#{second} — Renamed QA')
     expect(page.locator('.project-folder-name')).to_have_text('Folder: Website')
     expect(picker.locator('optgroup option')).to_have_count(2)
     assert group_names()==['Folder: Website']
@@ -756,14 +800,15 @@ with sync_playwright() as p:
     touch.set_default_timeout(10000)
     touch.on('pageerror',lambda error: errors.append(str(error)))
     touch.route('**/*',intercept)
-    touch.goto('http://localhost:5173/',wait_until='domcontentloaded')
+    touch.goto(f'http://localhost:5173/?projectId={second}',wait_until='domcontentloaded')
     touch_actions=touch.get_by_role('button',name='Project actions',exact=True)
     touch_actions.tap()
     touch.get_by_role('menuitem',name='Rename project').tap()
     long_name='Q'*120
     touch.get_by_label('New project name').fill(long_name)
     touch.get_by_role('button',name='Save name').tap()
-    expect(touch.locator('.project-picker option:checked')).to_have_text(long_name)
+    expect(touch.locator('.project-picker option:checked')).to_have_text(f'#{second} — {long_name}')
+    expect(touch).to_have_title(long_name)
     assert touch.locator('.project-chooser').evaluate('el=>el.scrollWidth<=el.clientWidth')
     touch_actions.tap()
     touch.get_by_role('menuitem',name='Delete project',exact=True).tap()
@@ -773,7 +818,8 @@ with sync_playwright() as p:
     expect(remove.get_by_role('alert')).to_contain_text('The board changed',timeout=10000)
     expect(remove.get_by_role('button',name='Delete project')).to_be_disabled()
     remove.get_by_role('button',name='Cancel').click()
-    expect(picker.locator('option:checked')).to_have_text(long_name)
+    expect(picker.locator('option:checked')).to_have_text(f'#{second} — {long_name}')
+    expect(page).to_have_title(long_name)
     assert mcp('list_jobs',{'projectId':second})==saved_jobs
     print('Touch controls, 120-character name, reserved name and stale delete passed')
     show_folders()
@@ -819,6 +865,7 @@ with sync_playwright() as p:
     pending=mcp('update_job_status',dict(projectId=second,id=running,status='inprogress'))
     expect(page.locator('.pending summary')).to_contain_text('Move running')
     expect(picker.locator('option')).to_have_count(13)
+    check_project_options()
     def numbered(i):
         return page.locator(f'article[data-job="{i}"]')
     def in_view(menu):
@@ -881,14 +928,14 @@ with sync_playwright() as p:
     expect(numbered(paused)).to_contain_text('Paused after refresh')
     expect(move_menu).to_have_count(0)
     # Change another card after choosing a destination, just before the server receives the move.
-    def stale_move(route):
-        assert route.request.post_data_json['action']=='move_job'
+    def stale_move(request):
+        assert request.post_data_json['action']=='move_job'
         rename_paused('Fresh paused job')
-        route.fallback()
-    page.route(f'**/api/jobs/{running}/action',stale_move,times=1)
+    before_api['POST',f'/api/jobs/{running}/action']=stale_move
     numbered(running).locator('h3').click(button='right')
     destination.click()
     expect(page.locator('main > .error')).to_contain_text('Board changed')
+    assert not before_api
     expect(numbered(running)).to_be_visible()
     expect(numbered(paused)).to_contain_text('Fresh paused job')
     page.locator('main > .error button').click()
@@ -953,7 +1000,7 @@ with sync_playwright() as p:
     touch.set_default_timeout(10000)
     touch.on('pageerror',lambda error: errors.append(str(error)))
     touch.route('**/*',intercept)
-    touch.goto('http://localhost:5173/',wait_until='domcontentloaded')
+    touch.goto('http://localhost:5173/?projectId=1',wait_until='domcontentloaded')
     touch_card=touch.locator(f'article[data-job="{planned_id}"]')
     touch_card.locator('.job-card__expand').tap()
     touch_card.get_by_role('button',name='Move to project').tap()
@@ -992,5 +1039,51 @@ with sync_playwright() as p:
     expect(picker.locator('option')).to_have_count(13)
     assert mcp('list_projects',{})==saved_projects and mcp('list_jobs',{})==saved_jobs
     print('Folder removal kept all projects and jobs; grouped job moves, keyboard and four sizes passed')
+    # Make an actual hole in the ID sequence and give a two-digit project a long name.
+    by_id={p['id']:p['name'] for p in saved_projects}
+    removed,large=sorted(by_id)[-3:-1]
+    assert large>=10 and removed>second
+    picker.click()
+    picker.select_option(str(removed))
+    page.keyboard.press('Escape')
+    expect(page).to_have_title(by_id[removed])
+    project_option('Delete project')
+    remove.get_by_role('button',name='Delete project').click()
+    expect(picker.locator('option')).to_have_count(12)
+    expect(picker.locator(f'option[value="{removed}"]')).to_have_count(0)
+    check_project_options()
+    picker.select_option(str(large))
+    expect(page).to_have_title(by_id[large])
+    project_option('Rename project')
+    name='X-Ray '+('long name '*11)+'QA'
+    new_name.fill(name)
+    new_name.press('Enter')
+    expect(rename).to_have_count(0)
+    expect(page).to_have_title(name)
+    page.reload(wait_until='domcontentloaded')
+    expect(page).to_have_title(name)
+    check_project_options()
+    expected=[str(p['id']) for p in mcp('list_projects',{})]
+    assert picker.locator('option').evaluate_all('items=>items.map(o=>o.value)')==expected
+    for width in (1450,320):
+        page.set_viewport_size(dict(width=width,height=720))
+        expect(picker.locator('option:checked')).to_have_text(f'#{large} — {name}')
+        assert picker.evaluate('el=>el.clientWidth>=125 && el.getBoundingClientRect().right<=innerWidth')
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    touch=browser.new_page(viewport={'width':320,'height':720},is_mobile=True,has_touch=True,reduced_motion='reduce')
+    touch.on('pageerror',lambda error: errors.append(str(error)))
+    touch.route('**/*',intercept)
+    touch.goto('http://localhost:5173/?projectId=1')
+    mobile=touch.get_by_role('combobox',name='Viewing Project')
+    expect(mobile).to_have_value('1')
+    mobile.tap()
+    mobile.select_option(str(large))
+    touch.keyboard.press('Escape')
+    expect(touch).to_have_title(name)
+    expect(touch).to_have_url(f'http://localhost:5173/?projectId={large}')
+    expect(mobile.locator('option:checked')).to_have_text(f'#{large} — {name}')
+    assert touch.evaluate('document.documentElement.scrollWidth<=innerWidth')
+    touch.close()
+    print('Nonconsecutive IDs, numeric values, server ordering, mouse/touch picker, long X-Ray name, 320px, rename and exact-title reload passed')
     assert not errors,errors
     browser.close()
