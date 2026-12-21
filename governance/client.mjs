@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { mkdir, readFile, writeFile, rename, rm, stat } from 'node:fs/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 
 const digest = s => createHash('sha256').update(s).digest('hex').slice(0,16)
 const stateDir = join(homedir(),'.xray-panel','sessions')
@@ -172,8 +173,21 @@ async function load(file) {
 }
 async function save(file,state) {
   const tmp=file+'.'+randomUUID()+'.tmp'
-  await writeFile(tmp,JSON.stringify(state),{mode:0o600})
-  await rename(tmp,file)
+  try {
+    await writeFile(tmp,JSON.stringify(state),{mode:0o600})
+    // Windows may briefly lock a just-read choice or cursor. Keep the old
+    // file intact until the replacement succeeds; never delete it to retry.
+    for(let retry=0;;retry++){
+      try {return await rename(tmp,file)}
+      catch(error) {
+        if(process.platform!=='win32' || retry>=3 || !['EPERM','EBUSY','EACCES'].includes(error.code))throw error
+        await delay(15*2**retry)
+      }
+    }
+  } catch(error) {
+    await rm(tmp,{force:true}).catch(()=>{})
+    throw error
+  }
 }
 // Keep the preference separate: an in-flight cursor update must never undo a switch.
 function choicePath(dir,harness,id) {
@@ -182,13 +196,35 @@ function choicePath(dir,harness,id) {
 }
 export async function chooseProject(harness,id,target,{dir=stateDir,rpc=call}={}) {
   const file=choicePath(dir,harness,id)
-  const projects=await rpc('list_projects',{})
-  const matches=projects.filter(p=>typeof target==='string'
-    ? p.name?.toLowerCase()===target.trim().toLowerCase() : p.id===target)
+  let matches
+  try {
+    const projects=target===null?[]:await rpc('list_projects',{})
+    matches=projects.filter(p=>typeof target==='string'
+      ? p.name?.toLowerCase()===target.trim().toLowerCase() : p.id===target)
+  } catch(error) {
+    if(harness==='opencode')throw error
+  }
   await mkdir(dir,{recursive:true,mode:0o700})
-  const projectId=matches.length===1?matches[0].id:null
-  await save(file,{projectId})
+  const projectId=matches?.length===1?matches[0].id:null
+  // A later PreToolUse runs separately. Persist only a code or numeric ID,
+  // never a prompt, name or server error. A failed switch clears the old choice.
+  const choice={projectId}
+  if(projectId===null && harness!=='opencode'){
+    if(!matches)choice.rejected='unavailable'
+    else if(target===null)choice.rejected='invalid'
+    else if(matches.length)choice.rejected='ambiguous'
+    else choice.rejected=Number.isSafeInteger(target)?target:'name'
+  }
+  await save(file,choice)
   return projectId
+}
+function rejectionReason(rejected){
+  if(Number.isSafeInteger(rejected))return `Project #${rejected} not found. `
+  if(rejected==='name')return 'Project name not found. Check the name or use its ID. '
+  if(rejected==='ambiguous')return 'Ambiguous project name. Use its numeric ID. '
+  if(rejected==='invalid')return 'Invalid or ambiguous selection. Specify one project. '
+  if(rejected==='unavailable')return 'Could not verify the project. Retry selection when the panel is available. '
+  return ''
 }
 export async function inspect(harness,id,tool,{dir=stateDir,rpc=call,projectId:project,jobId,track=false}={}) {
   const action=tool?classify(tool):'context'
@@ -200,11 +236,11 @@ export async function inspect(harness,id,tool,{dir=stateDir,rpc=call,projectId:p
   let state={},locked=false
   try {
     await mkdir(dir,{recursive:true,mode:0o700})
-    const choice=(await load(choicePath(dir,harness,id))).projectId
+    const {projectId:choice,rejected}=await load(choicePath(dir,harness,id))
     if(choice && project!==undefined && project!==choice)
       return {allowed:false,context:`X-Ray project #${choice} selected. Confirm a project switch with the user first.`}
     let check
-    if(project!==undefined || jobId!==undefined) {
+    if(!rejected && (project!==undefined || jobId!==undefined)) {
       if(!Number.isSafeInteger(project)||!Number.isSafeInteger(jobId))throw Error('Incomplete job')
       check=await rpc('check_execution',{projectId:project,jobId,action:tool?action:'other'})
       if(check.projectId!==project||check.jobId!==jobId)throw Error('Wrong job')
@@ -212,7 +248,7 @@ export async function inspect(harness,id,tool,{dir=stateDir,rpc=call,projectId:p
       const projectId=choice
       if(!Number.isSafeInteger(projectId))return {
         allowed:action==='context'||tool==='question',
-        context:'X-Ray: ask which project to use before project work. Never use the dashboard as a default. '+
+        context:'X-Ray: '+rejectionReason(rejected)+'ask which project to use before project work. Never use the dashboard as a default. '+
           (harness==='opencode'?'Use xray_followup check to list projects and select with the user’s chosen projectId.':'Use the prompt: Use X-Ray project #ID or Use X-Ray project "Name".')
       }
       const rules=await rpc('get_governance',{projectId})

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp,rm } from 'node:fs/promises'
+import { mkdtemp,readFile,readdir,rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { handle } from '../governance/hook.mjs'
@@ -13,7 +13,7 @@ async function fixture(t) {
   const data={projectId:1,events:[],allowed:true}
   async function rpc(name,args) {
     if(data.offline) throw Error('offline')
-    if(name==='list_projects')return [1,2].map(id=>({id,name:id===1?'Alpha':'Beta',viewing:data.projectId===id}))
+    if(name==='list_projects')return data.projects??[1,2].map(id=>({id,name:id===1?'Alpha':'Beta',viewing:data.projectId===id}))
     if(name==='get_governance')return {strict:!data.allowed,read:data.allowed}
     if(name==='check_execution') return {allowed:data.allowed,reason:'Stopped',managed:true,projectId:args.projectId,jobId:args.jobId,rules:{strict:true},activity:data.activity}
     if(name==='report_job_activity') {
@@ -163,6 +163,108 @@ test('concurrent choices survive dashboard changes and resume, independent of ha
   assert.match((await run('claude',{session_id:'a'})).hookSpecificOutput.additionalContext,/project #1/)
   assert.match(await context('a'),/project #2/)
   assert.match((await run('claude',{session_id:'a',prompt:'Use X-Ray project Unknown'})).hookSpecificOutput.additionalContext,/ask which project/)
+})
+async function desktop(t,harness){
+  const {opts,data}=await fixture(t)
+  data.projects=[{id:1,name:'Alpha',viewing:true},{id:5,name:'Other'},{id:8,name:'Wiki'}]
+  const send=async(input,session_id='desktop',scope={})=>(await handle(harness,{session_id,...input},
+    {...opts,projectId:undefined,jobId:undefined,...scope})).hookSpecificOutput
+  return {data,dir:opts.dir,
+    prompt:async(text,id)=>(await send({hook_event_name:'UserPromptSubmit',prompt:text},id))?.additionalContext,
+    tool:(name,id,scope)=>send({hook_event_name:'PreToolUse',tool_name:name},id,scope)}
+}
+for(const app of ['claude','codex']){
+  test(`${app}: selection with task works on the same and next turn without granting extra permissions`,async t=>{
+    const {prompt,tool,data,dir}=await desktop(t,app)
+    const names=['Read','ToolSearch','mcp__ccd_turn__update_plan','Agent']
+    for(const name of names)assert.equal((await tool(name)).permissionDecision,'deny')
+    assert.equal(await tool('mcp__xray_panel__list_projects'),undefined)
+    const request='Use X-Ray project #8. Do the research and tell me your opinion.'
+    assert.match(await prompt(request),/session project #8\b/)
+    for(const name of names)assert.notEqual((await tool(name))?.permissionDecision,'deny')
+    assert.match(await prompt('Continue.'),/session project #8\b/)
+    assert.notEqual((await tool('Read'))?.permissionDecision,'deny')
+    assert.equal((await tool('Read','new-chat')).permissionDecision,'deny')
+    assert.equal((await tool('Read',undefined,{projectId:1,jobId:4})).permissionDecision,'deny')
+    data.allowed=false
+    assert.equal((await tool('Read')).permissionDecision,'deny')
+    assert.equal((await tool('Bash',undefined,{projectId:8,jobId:4})).permissionDecision,'deny')
+    for(const file of await readdir(dir))assert.doesNotMatch(await readFile(join(dir,file),'utf8'),/research|opinion/)
+  })
+  test(`${app}: explicit short IDs, standalone commands, quoted names, switches and multiline tasks`,async t=>{
+    const {prompt,tool}=await desktop(t,app)
+    for(const [text,id] of [
+      ['use project 8 ,and then do your reserach and tell me your oponion',8],
+      ['Use project #5, list this folder.',5],['Use X-Ray project #8',8],
+      ['Switch to X-Ray project #5 and list the current folder.',5],
+      ['Use X-Ray project "wiki". Check job #5.',8],['Use Xray project Alpha for this session!',1],
+      ['Use project 8\r\nCheck the notes.\n> A quoted earlier reply.',8],
+      ['Use X-Ray project #5 for this session.\nCheck job #72.',5],
+      ['Use X-Ray project "Wiki" for this session',8],['Use X-Ray project\n#5!',5],
+      ['Use project 8. Use project files to check job #72.',8],['Use project #5; check why.',5],
+      ['Use project 8, then review the notes about project #5.',8],
+      ['Use project 8 ,and then review.\n> Use X-Ray project #5',8],
+      ['Use X-Ray project #8.\n1. Read the notes.\n2. Summarize.',8],
+      ['Use project 8\r\n## Review\r\nRead the notes.',8]
+    ]){
+      assert.match(await prompt(text),new RegExp(`session project #${id}\\b`),text)
+      assert.notEqual((await tool('Read'))?.permissionDecision,'deny')
+    }
+  })
+  test(`${app}: unknown projects explain the denial, clear stale choices and allow recovery`,async t=>{
+    const {prompt,tool,data}=await desktop(t,app)
+    await prompt('Use X-Ray project #8')
+    assert.match(await prompt('Use X-Ray project #999. Check something.'),/project #999 not found/i)
+    assert.match((await tool('Read')).permissionDecisionReason,/project #999 not found/i)
+    assert.match(await prompt('Continue'),/project #999 not found/i)
+    assert.match(await prompt('Use X-Ray project "Missing". Do a task.'),/name.*not found/i)
+    data.projects.push({id:9,name:'ALPHA'})
+    assert.match(await prompt('Use X-Ray project "Alpha"'),/ambiguous|multiple/i)
+    assert.equal((await tool('ToolSearch')).permissionDecision,'deny')
+    assert.match(await prompt('Use project 8'),/session project #8\b/)
+    assert.notEqual((await tool('Read'))?.permissionDecision,'deny')
+    data.offline=true
+    assert.match(await prompt('Use project 5, check my notes.'),/could not verify/i)
+    data.offline=false
+    assert.equal((await tool('Read')).permissionDecision,'deny')
+    assert.equal((await tool('Read',undefined,{projectId:8,jobId:4})).permissionDecision,'deny')
+    assert.match(await prompt('Use project 5'),/session project #5\b/)
+  })
+  test(`${app}: mentions and quotes never select; malformed and conflicting requests stay blocked`,async t=>{
+    const {prompt,tool}=await desktop(t,app)
+    for(const text of ['He said use project 8.','> Use X-Ray project #8','"Use project 8"','Please review:\nUse X-Ray project #8','Use project files as input.']){
+      assert.match(await prompt(text),/ask which project/)
+      assert.equal((await tool('Read')).permissionDecision,'deny')
+    }
+    for(const text of ['Use project 8 or 5','Use X-Ray project #8, #5','Use project #8.5','Use project 8abc',
+      'Use X-Ray project #8. Switch to X-Ray project #5.', 'use project 8 and use project 5',
+      'Use project 8,9','Use X-Ray project #0','Use X-Ray project #9007199254740993',
+      'Use X-Ray project','Use X-Ray project #','Use X-Ray project "Wiki','Use project -8',
+      'Use project 8, and then use project #5','Use X-Ray project "Alpha", "Wiki"',
+      'Use X-Ray project #8, X-Ray project #5','Use project 8 and Xray project "Alpha"',
+      'Use project 8, also use project 5','Use project 8, then switch to #5',
+      'Use X-Ray project. Check the notes.','Use project, check the notes.',
+      'Use X-Ray project#8. Read.','Use X-Ray project: check the notes.',
+      'Use project "wiki", read.','Use project 8.\n#5. Read.','Use project 8, 5. Read.']){
+      await prompt('Use X-Ray project #1')
+      assert.match(await prompt(text),/invalid|ambiguous|one project/i,text)
+      assert.equal((await tool('Read')).permissionDecision,'deny',text)
+    }
+    await prompt('Use X-Ray project #1')
+    for(const text of ['Use project files as input.','Use project-specific settings.','> Use project 8.']){
+      assert.match(await prompt(text),/session project #1\b/,text)
+    }
+  })
+}
+test('desktop selections and rejections stay separate even with the same chat ID',async t=>{
+  const {run}=await fixture(t)
+  const turn=async(app,prompt)=>(await run(app,{session_id:'shared',prompt})).hookSpecificOutput.additionalContext
+  assert.match(await turn('claude','Use project 1, read.'),/session project #1\b/)
+  assert.match(await turn('codex','Continue'),/ask which project/)
+  assert.match(await turn('codex','Use X-Ray project "Beta". Read.'),/session project #2\b/)
+  assert.match(await turn('claude','Use project #99'),/project #99 not found/i)
+  assert.match(await turn('codex','Continue'),/session project #2\b/)
+  assert.match(await turn('claude','Continue'),/project #99 not found/i)
 })
 test('job tools recheck exact IDs and preserve host errors without retaining scope',async t=>{
   const {opts,data}=await fixture(t)
