@@ -1,5 +1,65 @@
 import { chooseProject, inspect } from './client.mjs'
 import { pathToFileURL } from 'node:url'
+import { open, realpath } from 'node:fs/promises'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+
+// Desktop wraps peer messages with a sender tag and appends its own footer.
+// Only consider the start of the body or launch task, never the background.
+function claudeBody(prompt) {
+  if(typeof prompt!=='string')return
+  let text=prompt.trim().replaceAll('\r\n','\n')
+  const peer=text.match(/^Another Claude session sent a message:[ \t]*\n+<cross-session-message(?:[ \t]+[\w:-]+="[^"\n]*")*[ \t]*>/)
+  if(peer){
+    const end=text.indexOf('</cross-session-message>',peer[0].length)
+    if(end<0)return
+    text=text.slice(peer[0].length,end).trim()
+  }else{
+    const launch=text.match(/^(?:<system-reminder>[\s\S]*?<\/system-reminder>\s*)?Background \(from the session that started this one\):[ \t]*\n/)
+    if(launch){
+      const task=text.indexOf('\n\nTask:',launch[0].length)
+      if(task<0)return
+      text=text.slice(task+'\n\nTask:'.length).trimStart()
+    }
+  }
+  // Desktop prefixes a reply with a numbered marker and one or more quoted
+  // lines. Stop at the very first non-quote block, including pasted content.
+  if(!text.startsWith('<!-- reply '))return text
+  const lines=text.split('\n')
+  let i=0
+  while(/^<!-- reply [1-9]\d* -->[ \t]*$/.test(lines[i])){
+    i++
+    if(!lines[i]?.startsWith('>'))return
+    while(lines[i]?.startsWith('>'))i++
+    while(i<lines.length && !lines[i].trim())i++
+  }
+  return lines.slice(i).join('\n')
+}
+
+const sessionId=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i
+// The Desktop engine records launch ancestry before the first message. The
+// transcript can first appear at PreToolUse, so a missing file is retryable.
+async function launchParent({session_id:id,transcript_path:file},config=process.env.CLAUDE_CONFIG_DIR||join(homedir(),'.claude')){
+  if(!sessionId.test(id) || typeof file!=='string' || !isAbsolute(file))return
+  const root=resolve(config,'projects')
+  if(basename(file)!==id+'.jsonl' || dirname(dirname(resolve(file)))!==root)return
+  try {
+    const path=await realpath(file)
+    if(basename(path)!==id+'.jsonl' || dirname(dirname(path))!==await realpath(root))return
+    const fd=await open(path,'r')
+    const buffer=Buffer.alloc(4096)
+    try {
+      if(!(await fd.stat()).isFile())return
+      const {bytesRead}=await fd.read(buffer,0,buffer.length,0)
+      const end=buffer.subarray(0,bytesRead).indexOf(10)
+      if(end<0)return
+      const row=JSON.parse(buffer.toString('utf8',0,end))
+      if(row.type!=='derived-from' || row.v!==1 || row.sessionId!==id || !Array.isArray(row.sessions))return
+      const links=row.sessions.filter(link=>link?.type==='claude_code_session' && link.via==='launch' && link.started===id)
+      if(links.length===1 && sessionId.test(links[0].id) && links[0].id!==id)return links[0].id
+    } finally {await fd.close()}
+  } catch { /* No usable launch record. Keep normal new-chat behavior. */ }
+}
 
 // undefined leaves this chat alone; null rejects a malformed switch, including
 // when the chat previously had a valid selection. Never search inside a reply.
@@ -43,12 +103,13 @@ export async function handle(harness,input,options) {
   if(!['UserPromptSubmit','PreToolUse','SessionStart'].includes(event)) return {}
   const pre=event==='PreToolUse'
   if(event==='UserPromptSubmit') {
-    const target=projectTarget(input.prompt)
+    const target=projectTarget(harness==='claude'?claudeBody(input.prompt):input.prompt)
     if(target!==undefined)await chooseProject(harness,input.session_id,target,options)
   }
   const {context,allowed}=await inspect(harness,input.session_id,pre?(input.tool_name||'unknown'):null,{
     projectId:process.env.XRAY_PROJECT_ID?Number(process.env.XRAY_PROJECT_ID):undefined,
-    jobId:process.env.XRAY_JOB_ID?Number(process.env.XRAY_JOB_ID):undefined,track:pre,...options})
+    jobId:process.env.XRAY_JOB_ID?Number(process.env.XRAY_JOB_ID):undefined,track:pre,...options,
+    launchParent:harness==='claude'?()=>launchParent(input,options?.claudeDir):undefined})
   if(pre && !allowed) return {hookSpecificOutput:{
     hookEventName:event, permissionDecision:'deny',permissionDecisionReason:context
   }}

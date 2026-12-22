@@ -1,0 +1,35 @@
+.filter.overview,.col.overview-view{--accent:#89ccff;--c:var(--accent)}
+.overview-view>.col-head{position:relative;flex-wrap:wrap}
+.overview-view>.col-head .pill{margin-left:0}
+.overview-picker{margin-left:auto;max-width:100%;font-size:14px}
+.overview-picker>button.ghost{display:flex;align-items:center;gap:8px;max-width:100%;color:#c7e3ff}
+.overview-picker>button[aria-expanded=true]{background:#172d49;border-color:#6fafe3}
+.overview-picker>button[aria-expanded=true] svg{transform:rotate(180deg)}
+.overview-projects{
+  position:absolute;right:0;top:calc(100% + 6px);z-index:5;box-sizing:border-box;
+  width:min(340px,100%);max-height:min(24rem,calc(55dvh / var(--panel-zoom)));
+  overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;padding:8px;
+  border:1px solid #405679;border-radius:12px;background:#101b2c;box-shadow:0 14px 40px #020610a8;
+}
+.overview-projects p{margin:2px 8px 8px;font-size:13px;line-height:1.45;color:#acbed7}
+.overview-projects label{display:flex;align-items:center;gap:10px;padding:10px 9px;border-radius:7px;cursor:pointer;overflow-wrap:anywhere}
+.overview-projects label:has(:checked){color:#c5e6ff;background:#1b3554}
+.overview-projects label:hover,.overview-projects label:focus-within{background:#274266}
+.overview-projects input{margin:0;width:16px;height:16px;accent-color:var(--c);flex:none;cursor:inherit}
+.overview-projects[aria-busy=true] label{cursor:wait}
+.overview-view .idea-grid .overview-card{margin:0;overflow-wrap:anywhere;cursor:pointer;--c:var(--planned)}
+.overview-view .overview-card[data-status=inprogress]{--c:var(--inprogress)}
+.overview-view .overview-card[data-status=done]{--c:var(--done)}
+.overview-view .overview-card[data-status=blocked]{--c:#ff8da1}
+.overview-view .overview-card[data-status=paused]{--c:#c4a4ff}
+.overview-view .overview-card[data-status=backlog]{--c:#68d9cb}
+.overview-project{color:#b8d9fa;overflow-wrap:anywhere;font-weight:600}
+.overview-card .overview-project{font-size:13px;flex:1;min-width:0}
+.overview-card .job-card__meta .job-card__badge:first-child{color:var(--c)}
+.overview-card .overview-controls{margin-top:10px;font-size:12px}
+.overview-controls small{display:block;margin-bottom:5px;color:#acbed7}
+.overview-controls p{margin:0 0 7px;color:#ffbdc7;line-height:1.45}
+.overview-card .overview-controls button.ghost{padding:7px 10px}
+.overview-controls button.mark-done{color:#8be7be;border-color:#3ddc9759}
+.overview-controls button:disabled{cursor:default}
+.overview-view .empty{color:#acbed7}

@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 from playwright.sync_api import expect
+from phone_zoom import pinch, check_layout
 
 
 def check_tabs(page, mcp, intercept):
@@ -126,7 +127,7 @@ def check_tabs(page, mcp, intercept):
     other.evaluate('''id=>{
       const fetchNow=window.fetch
       window.fetch=async(...args)=>{
-        const address=new URL(args[0])
+        const address=new URL(args[0],location.href)
         if(address.pathname==='/api/board' && address.search===`?projectId=${id}`){
           window.fetch=fetchNow
           const response=await fetchNow(...args)
@@ -261,6 +262,7 @@ def check_tabs(page, mcp, intercept):
     touch=context.browser.new_context(viewport={'width':320,'height':780},is_mobile=True,has_touch=True,reduced_motion='reduce')
     touch.route('**/*',intercept)
     touch.on('page',watch)
+    touch.on('request',lambda r:posts.append(r.url) if r.method=='POST' else None)
     mobile=touch.new_page()
     mobile.goto(url(two))
     menu(mobile).tap()
@@ -268,6 +270,33 @@ def check_tabs(page, mcp, intercept):
     with touch.expect_page() as opened:opener(mobile).tap()
     assert_view(opened.value,two)
     assert_view(mobile,two)
+    mobile.bring_to_front()
+    saved='Saved from the phone layout'
+    form=edit(mobile,two,saved)
+    before_zoom=len(posts)
+    form.evaluate("e=>e.scrollIntoView({block:'center'})")
+    pinch(mobile,.4)
+    check_layout(mobile,40,2)
+    pinch(mobile,3)
+    check_layout(mobile,120,1)
+    expect(form.locator('textarea')).to_have_value(saved)
+    expect(mobile.locator('dialog[open]')).to_have_count(0)
+    assert len(posts)==before_zoom
+    form.get_by_role('button',name='Save plan').tap()
+    expect(form).to_have_count(0)
+    expect(card(opened.value,two)).to_contain_text(saved)
+    mobile.reload()
+    assert_view(mobile,two)
+    check_layout(mobile,100,1)
+    expect(card(mobile,two)).to_contain_text(saved)
+    assert mcp('list_jobs',dict(projectId=two))[0]['plan']==saved
+    assert mcp('list_jobs',dict(projectId=1))[0]['plan']=='Saved from tab three'
+    proposal=mcp('add_job_note',dict(id=jobs[1],kind='discovery',text='Approved on a phone-sized screen'))
+    decide(mobile,proposal)
+    assert_view(mobile,two)
+    assert_view(page,1)
+    assert [p['id'] for p in mcp('list_projects',{}) if p['viewing']]==[1]
+    print('Mobile touch save, second-tab update, reload and cross-project approval preserved project selection and unrelated plans')
     touch.close()
     assert not errors,errors
     print('Deleted, unknown, invalid and ambiguous project recovery, disabled writes and menu-only keyboard and touch opening passed')

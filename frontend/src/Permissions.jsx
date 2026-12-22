@@ -40,15 +40,17 @@ export default function Permissions({board,busy,change}) {
       <p>All MCP clients · {projects.find(p=>p.id===projectId)?.name} · applies even when viewing another project</p>
       <div className="access-grid">
         <label><input type="checkbox" role="switch" checked={auto} onChange={e=>setAuto(e.target.checked)}/>
-          <strong>Auto mode</strong> — approve starts for new tasks and eligible planned tasks automatically</label>
+          <strong>Auto mode</strong> — automatically approve eligible starts{board.progress && ', gap decisions and GAP: note imports'}</label>
       </div>
+      <p>With Auto on, an approved job keeps running when you or the AI change its plan. Editing a stopped job never starts it.</p>
+      {board.progress && <p>With Auto off, you review each request to resolve, accept, drop or turn a gap into a job, or import a note, even with Full access. A linked job starts as Planned. The AI can request Inprogress separately.</p>}
       <p>Once a job is approved and running, the AI can post steps, milestones and failures without another approval.</p>
       <p>Board changes</p>
       <div className="modes">{modes.map((title,i)=>
         <button key={title} className="ghost" aria-pressed={mode===i} onClick={()=>setMode(i)}>{title}</button>)}</div>
       <p>{['Review board changes before they apply. Automatic tool reporting is off.',
         'Checked actions apply immediately. Unchecked board changes need approval. Tool categories are shared only when checked.',
-        'All board actions apply immediately, including recoverable job and idea deletion. Automatic tool reporting is on.'][mode]}</p>
+        'All listed board actions apply immediately, including recoverable job and idea deletion. Auto mode stays separate. Automatic tool reporting is on.'][mode]}</p>
       {mode===1 && <div className="access-grid">{actionOptions.map(key=>
         <label key={key}><input type="checkbox" checked={checked.includes(key)}
           onChange={e=>setChecked(e.target.checked?[...checked,key]:checked.filter(k=>k!==key))}/>

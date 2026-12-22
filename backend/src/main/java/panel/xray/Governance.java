@@ -114,7 +114,12 @@ public class Governance {
         answer.put("jobId",job);
         answer.put("managed",true);
         answer.put("allowed",allowed);
-        answer.put("reason",allowed?"OK":"This job is not approved and Inprogress in this project.");
+        String reason=allowed?"OK":"This job is not approved and Inprogress in this project.";
+        if(!allowed && !db.queryForObject("""
+            select exists(select 1 from jobs j join panel_projects p on j.project_id=p.id
+                          where j.id=? and p.id=? and p.deleted_at is null)
+            """,Boolean.class,job,project))reason="Invalid project or job. Check the project and job IDs together.";
+        answer.put("reason",reason);
         if(allowed){
             var summary=activity.summaries(project,job).get(job);
             // Only version and timing information crosses into the host hook. No project text.

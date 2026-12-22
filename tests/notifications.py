@@ -20,8 +20,6 @@ def intercept(route):
     if url.startswith('http://localhost:5173/'):
         path=(dist/(url.split('5173/')[1] or 'index.html')).resolve()
         if path.is_relative_to(dist) and path.is_file():
-            if path.suffix=='.js':
-                return route.fulfill(body=path.read_text(encoding='utf8').replace('http://127.0.0.1:8090/api','http://localhost:5173/api'),content_type='application/javascript')
             return route.fulfill(path=path)
     route.abort()
 

@@ -1,0 +1,32 @@
+/* The container's layout width tracks zoom, even when the device width stays fixed. */
+#root {
+  --panel-zoom: 1;
+  container: panel / inline-size;
+  zoom: var(--panel-zoom);
+}
+.board-zoom { display: none; }
+@supports (zoom: 1) and (container-type: inline-size) {
+  @media (pointer: coarse) {
+    .board-zoom {
+      display: inline-flex; align-items: center; flex: none;
+      zoom: calc(1 / var(--panel-zoom));
+      background: #111c2b; border: 1px solid #40516e; border-radius: 12px;
+    }
+  }
+}
+.board-zoom button {
+  background: none; color: #c5dcff; border: 0; border-radius: 10px;
+  font: 500 21px/1 system-ui, sans-serif; min-width: 40px; height: 40px; cursor: pointer;
+}
+.board-zoom button:nth-child(2) {
+  min-width: 60px; font-size: 14px; font-variant-numeric: tabular-nums;
+  background: #1c2d46; color: #edf5ff;
+}
+.board-zoom button:active { background: #294468; }
+.zoom-feedback {
+  position: fixed; z-index: 31; bottom: 12%; left: 50%; transform: translateX(-50%);
+  border: 1px solid #587499; border-radius: 16px; background: #111c2be8; padding: 6px 14px;
+  font: 600 15px/1.4 system-ui, sans-serif; color: white; pointer-events: none;
+  opacity: 0; transition: opacity .15s ease-out .55s;
+}
+.zoom-feedback[data-visible=true] { opacity: 1; transition: none; }

@@ -7,7 +7,8 @@ export default function MoveJobMenu({ move, board, action, setMove }) {
   const menu = useRef(null)
   const { job, trigger, revision } = move
   const groups = projectGroups(board.projects.filter(p => p.id !== job.projectId), board.folders)
-  const approved = board.approvedJobs.includes(job.id)
+  // The pending inbox is global, but approvedJobs only describes the viewer's project.
+  const approved = job.projectId===board.projectId ? board.approvedJobs.includes(job.id) : job.activity?.authorized
   const pending = board.pending.some(p => p.projectId === job.projectId && p.args.id === job.id)
 
   useLayoutEffect(() => {
@@ -18,8 +19,9 @@ export default function MoveJobMenu({ move, board, action, setMove }) {
       if (window.scrollX !== scrollX || window.scrollY !== scrollY) setMove(null)
     }
     function position() {
-      const x = Math.min(move.x, document.documentElement.clientWidth - element.offsetWidth - 8)
-      const y = Math.min(move.y, window.innerHeight - element.offsetHeight - 8)
+      const scale = Number(getComputedStyle(element).getPropertyValue('--panel-zoom')) || 1
+      const x = Math.min(move.x / scale, document.documentElement.clientWidth / scale - element.offsetWidth - 8)
+      const y = Math.min(move.y / scale, window.innerHeight / scale - element.offsetHeight - 8)
       element.style.left = Math.max(8, x) + 'px'
       element.style.top = Math.max(8, y) + 'px'
     }
@@ -27,6 +29,8 @@ export default function MoveJobMenu({ move, board, action, setMove }) {
       if (!element.contains(e.target)) setMove(null)
     }
     position()
+    const observer = new ResizeObserver(position)
+    observer.observe(document.getElementById('root'))
     const first = element.querySelector('button') || element
     first.focus({ preventScroll: true })
     document.addEventListener('pointerdown', outside)
@@ -34,6 +38,7 @@ export default function MoveJobMenu({ move, board, action, setMove }) {
     window.addEventListener('scroll', scrolled)
     window.addEventListener('resize', position)
     return () => {
+      observer.disconnect()
       document.removeEventListener('pointerdown', outside)
       document.removeEventListener('focusin', outside)
       window.removeEventListener('scroll', scrolled)

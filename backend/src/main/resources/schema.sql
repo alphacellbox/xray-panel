@@ -24,6 +24,13 @@ CREATE TABLE IF NOT EXISTS panel_project_folders (
 CREATE UNIQUE INDEX IF NOT EXISTS panel_folder_names ON panel_project_folders(lower(name));
 ALTER TABLE panel_projects ADD COLUMN IF NOT EXISTS folder_id bigint REFERENCES panel_project_folders(id) ON DELETE SET NULL;
 CREATE INDEX IF NOT EXISTS panel_projects_by_folder ON panel_projects(folder_id) WHERE folder_id IS NOT NULL;
+-- Overview is a shared dashboard preference. Each job can override the project filter once.
+CREATE TABLE IF NOT EXISTS panel_overview_projects (
+ project_id bigint PRIMARY KEY REFERENCES panel_projects(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS panel_overview_jobs (
+ job_id bigint PRIMARY KEY, visible boolean NOT NULL
+);
 -- A deleted project keeps its ID, name and all dependent rows for owner recovery.
 ALTER TABLE panel_projects ADD COLUMN IF NOT EXISTS deleted_at timestamptz;
 ALTER TABLE panel_projects ADD COLUMN IF NOT EXISTS permission_revision bigint NOT NULL DEFAULT 0;

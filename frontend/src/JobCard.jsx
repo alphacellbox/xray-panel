@@ -114,6 +114,20 @@ export function ParkJob({job,busy,action}) {
   </button>
 }
 
+export function OverviewControls({job,busy,action}) {
+  const canFinish=!job.archived && job.status!=='done'
+  const blockers=job.uncoveredBlockerIds
+  return <div className="overview-controls">
+    {job.sent && <small>Sent individually</small>}
+    {canFinish && !!blockers.length && <p>Resolve or add a Partial or Successful workaround for {blockers.map(id=>`B-${String(id).padStart(2,'0')}`).join(', ')} before marking Done.</p>}
+    <div className="actions">
+      {canFinish && <button type="button" className="ghost mark-done" disabled={busy || !!blockers.length}
+        onClick={()=>action(job.id,'update_job_status',{status:'done'})}>Mark Done</button>}
+      <button type="button" className="ghost" disabled={busy} onClick={()=>action(job.id,'remove_from_overview')}>Remove from Overview</button>
+    </div>
+  </div>
+}
+
 export function JobControls({job,action,busy,openMove}) {
   function remove(){
     if(window.confirm(`Delete #${job.id} “${job.title}” permanently?\nIts notes, requests and job history will be deleted. This cannot be undone.`))
@@ -124,6 +138,8 @@ export function JobControls({job,action,busy,openMove}) {
       action(job.id,'archive_job',{})
   }
   return <div className="actions job-controls">
+    {job.sentToOverview!==undefined && <button type="button" className="ghost" disabled={busy || job.sentToOverview}
+      onClick={()=>action(job.id,'send_to_overview')}>{job.sentToOverview?'Sent to Overview':'Send to Overview'}</button>}
     {openMove && <button type="button" className="ghost move-job" disabled={busy} aria-haspopup="menu"
       onClick={e=>openMove(job,e)}>Move to project</button>}
     {job.archived
@@ -154,16 +170,22 @@ export function JobNotes({job,action,busy,editor}) {
   </>
 }
 
-export default function JobCard({ job, editor, action, busy, onDragStart, onDragEnd, now, canArchive, openMove, openZoom }) {
+export default function JobCard({ job, editor, action, busy, onDragStart, onDragEnd, now, canArchive, openMove, openZoom, overview }) {
   const parked = job.status==='backlog'
   const [expanded, setExpanded] = useState(!!editor.draft);
-  if(job.archived)return <JobArticle job={job} className="job-card archived-card" openMove={openMove} openZoom={openZoom}>
-    <div className="job-card__top"><small>#{job.id} · {statusLabel(job.status)} · {job.notes.length} notes</small>
+  const article={job,openMove,openZoom,'data-status':overview ? job.status : undefined,
+    className:`job-card ${job.archived?'archived-card':'job-card--board'}${overview?' overview-card':''}`}
+  const project=overview && <span className="overview-project">{job.projectName}</span>
+  const overviewControls=overview && <OverviewControls job={job} busy={busy} action={action}/>
+  if(job.archived)return <JobArticle {...article}>
+    <div className="job-card__top"><small>#{job.id} · {overview && 'Archived · '}{statusLabel(job.status)} · {job.notes.length} notes</small>
+      {project}
       <ZoomButton job={job} openZoom={openZoom}/></div>
     <h3>{job.title}</h3>
     <p className="job-card__detail-text">{job.plan}</p>
     {job.activity && <ArchivedActivity job={job} now={now} editor={editor}/>}
     <Progress job={job}/>
+    {overviewControls}
     <JobControls job={job} busy={busy} action={action} openMove={openMove}/>
   </JobArticle>
   // While editing, show a separate saved copy only for a conflicting change.
@@ -175,17 +197,18 @@ export default function JobCard({ job, editor, action, busy, onDragStart, onDrag
   const updated = job.updatedAt;
 
   return (
-    <JobArticle job={job} openMove={openMove} openZoom={openZoom} draggable={!busy && !parked} onDragStart={onDragStart} onDragEnd={onDragEnd} className="job-card job-card--board">
+    <JobArticle {...article} draggable={!busy && !parked && !!onDragStart} onDragStart={onDragStart} onDragEnd={onDragEnd}>
       <div className="job-card__top">
         {!parked && <span className={`job-card__status job-card__status--${String(job.status || 'open').toLowerCase().replace(/[^a-z0-9_-]/g, '')}`} aria-label={`Status: ${statusLabel(job.status) || 'Open'}`} />}
         <span className="job-card__index">{'#'+job.id}</span>
+        {project}
         <ZoomButton job={job} openZoom={openZoom}/>
       </div>
       <div className="job-card__heading"><h3>{job.title}</h3>{!expanded && <p>{job.plan}</p>}</div>
       {job.activity && <ActivitySummary job={job} now={now}/>}
       <Progress job={job}/>
       <div className="job-card__meta">
-        {!parked && job.status && <span className="job-card__badge">{job.status==='done' && job.progress?.open ? `Done with ${job.progress.open} open gap${job.progress.open===1?'':'s'}` : statusLabel(job.status)}</span>}
+        {(!parked || overview) && job.status && <span className="job-card__badge">{job.status==='done' && job.progress?.open ? `Done with ${job.progress.open} open gap${job.progress.open===1?'':'s'}` : statusLabel(job.status)}</span>}
          {!!(blockers.length-resolved) && <span className="job-card__badge open">{blockers.length-resolved} open</span>}
         {!!resolved && <span className="job-card__badge resolved">{resolved} resolved</span>}
         {!!attempts.length && <span className="job-card__badge partial">{attempts.length} workaround{attempts.length===1?'':'s'}</span>}
@@ -193,6 +216,7 @@ export default function JobCard({ job, editor, action, busy, onDragStart, onDrag
         {updated && <span className="job-card__date">Updated {dateText(updated)}</span>}
       </div>
       <ParkJob job={job} busy={busy} action={action}/>
+      {overviewControls}
       <button className="job-card__expand" type="button" aria-expanded={expanded} onClick={()=>setExpanded(open=>!open)}>
         {expanded ? 'Hide details' : editor.draft ? 'Details · Plan draft' : `Details${notes.length ? ` · ${notes.length}` : ''}`}<span aria-hidden="true">{expanded ? '−' : '+'}</span>
       </button>

@@ -1,8 +1,14 @@
+param([switch]$RestartDashboard)
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
 . (Join-Path $root 'panel-process.ps1')
 $backend=Get-PanelListener $root 8090
 $frontend=Get-PanelListener $root 5173
+if ($RestartDashboard) {
+    if (!(Test-PanelReady $root 8090)) { throw 'Backend is not ready. Use start.cmd to start the whole panel.' }
+    Stop-PanelListener $root 5173
+    $frontend=$null
+}
 if (!$backend) {
     $envFile=Join-Path $root '.env.local'
     $runtime=Join-Path $root '.runtime'
@@ -42,15 +48,21 @@ if (!$frontend) {
             if ($LASTEXITCODE -ne 0) { throw 'Frontend dependency installation failed.' }
         } finally { Pop-Location }
     }
-    $vite=Join-Path $fe 'node_modules\vite\bin\vite.js'
-    $p=Start-Process node -ArgumentList ('"'+$vite+'"'),'--port','5173','--strictPort' -WorkingDirectory $fe -WindowStyle Hidden -PassThru `
+    $dashboard=Join-Path $fe 'serve.mjs'
+    $p=Start-Process node -ArgumentList ('"'+$dashboard+'"') -WorkingDirectory $fe -WindowStyle Hidden -PassThru `
         -RedirectStandardOutput (Join-Path $root 'frontend.log') -RedirectStandardError (Join-Path $root 'frontend.err.log')
     Write-Host "Starting dashboard (PID $($p.Id))."
+    $frontend=$p
 }
 for ($i=0; $i -lt 40; $i++) {
+    if ($frontend.HasExited) { throw 'Dashboard stopped during startup. Check frontend.err.log.' }
     if ((Test-PanelReady $root 8090) -and (Test-PanelReady $root 5173)) {
         Write-Host 'Ready at http://localhost:5173 (MCP http://127.0.0.1:8090/mcp)'
-        if (!$env:PANEL_NO_BROWSER) { Start-Process 'http://localhost:5173' }
+        $addresses=@(Get-NetTCPConnection -State Listen -LocalPort 5173 -OwningProcess $frontend.Id |
+            Where-Object {$_.LocalAddress -notin '127.0.0.1','::1'} | Select-Object -ExpandProperty LocalAddress)
+        foreach ($address in $addresses) { Write-Host "Phone: http://${address}:5173/ (no login; anyone who connects has owner access)" }
+        if (!$addresses.Count -and (Test-Path (Join-Path $root 'wifi.local'))) { Write-Warning 'Wi-Fi is unavailable. Check the network and frontend.err.log.' }
+        if (!$env:PANEL_NO_BROWSER -and !$RestartDashboard) { Start-Process 'http://localhost:5173' }
         return
     }
     Start-Sleep -Seconds 1

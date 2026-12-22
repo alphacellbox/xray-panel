@@ -49,12 +49,15 @@ with sync_playwright() as p:
         if url.startswith('http://localhost:5173/'):
             path=(dist/(urlsplit(url).path.lstrip('/') or 'index.html')).resolve()
             if path.is_relative_to(dist) and path.is_file():
-                if path.suffix=='.js':
-                    bundle=path.read_text(encoding='utf-8').replace('http://127.0.0.1:8090/api','http://localhost:5173/api')
-                    return route.fulfill(body=bundle,content_type='application/javascript')
                 return route.fulfill(path=path)
         route.abort()
     context.route('**/*',intercept) # Includes the first navigation of a newly opened tab.
+    def close_touch(tab):
+        # Stop dashboard polling before removing interception. Browser.new_page
+        # disposes its response cache on close, including any unfinished fetches.
+        tab.goto('about:blank')
+        tab.unroute_all(behavior='wait')
+        tab.close()
     confirmations=[]
     decisions=[]
     page.on('request',lambda r: decisions.append(r.url) if r.method=='POST' and '/api/requests/' in r.url else None)
@@ -62,9 +65,12 @@ with sync_playwright() as p:
         confirmations.append(dialog.message)
         dialog.accept()
     page.on('dialog',confirm)
-    if sys.argv[2:] in (['activity'],['zoom'],['tabs'],['approvals']):
+    if sys.argv[2:] in (['activity'],['zoom'],['tabs'],['approvals'],['overview']):
         connect()
-        if sys.argv[2]=='tabs':
+        if sys.argv[2]=='overview':
+            from overview_browser import check_overview
+            check_overview(page,mcp)
+        elif sys.argv[2]=='tabs':
             from tabs_browser import check_tabs
             check_tabs(page,mcp,intercept)
         elif sys.argv[2]=='approvals':
@@ -838,7 +844,7 @@ with sync_playwright() as p:
     expect(mobile_folders).to_have_count(0)
     expect(touch.locator('.project-folder-name')).to_have_text('Folder: '+long_folder)
     assert touch.evaluate('document.documentElement.scrollWidth<=innerWidth')
-    touch.close()
+    close_touch(touch)
     page.bring_to_front()
     expect(folders.get_by_role('alert')).to_contain_text('The board changed',timeout=10000)
     expect(folder_button('Remove folder')).to_be_disabled()
@@ -1013,7 +1019,7 @@ with sync_playwright() as p:
     long_target.tap()
     expect(touch_card).to_have_count(0)
     assert planned_id in [j['id'] for j in mcp('list_jobs',dict(projectId=second))]
-    touch.close()
+    close_touch(touch)
     print('Touch transfer to a 120-character destination on a 320px viewport passed')
     page.bring_to_front()
     # The other tab changed the revision. Reload before issuing a fresh owner action;
@@ -1083,7 +1089,7 @@ with sync_playwright() as p:
     expect(touch).to_have_url(f'http://localhost:5173/?projectId={large}')
     expect(mobile.locator('option:checked')).to_have_text(f'#{large} — {name}')
     assert touch.evaluate('document.documentElement.scrollWidth<=innerWidth')
-    touch.close()
+    close_touch(touch)
     print('Nonconsecutive IDs, numeric values, server ordering, mouse/touch picker, long X-Ray name, 320px, rename and exact-title reload passed')
     assert not errors,errors
     browser.close()

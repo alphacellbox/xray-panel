@@ -45,6 +45,18 @@ test('edits show the first actual difference, full title and any loss of permiss
   assert.match(describe('edit_job',{plan:'before plus'},{currentPlan:'before'}).change,/before” → “before plus/)
 })
 
+test('plan edit summaries use the execution decision from the request project',()=>{
+  const job={authorized:true,currentStatus:'running',currentPlan:'First'}
+  const keep=describe('edit_job',{plan:'Second'},{...job,keepsExecution:true})
+  assert.deepEqual(keep.types,['Edit'])
+  assert.match(keep.impact,/stays approved and running/)
+  const stop=describe('edit_job',{plan:'Second'},{...job,keepsExecution:false})
+  assert.deepEqual(stop.types,['Edit','Permissions'])
+  assert.match(stop.impact,/Revokes/)
+  const idle=describe('edit_job',{plan:'Second'},{...job,authorized:false,keepsExecution:false})
+  assert.match(idle.impact,/separate approval/)
+})
+
 test('starting, reauthorizing, pausing and blocked status use the real outcome',()=>{
   const start=describe('update_job_status',{status:'inprogress'})
   assert.deepEqual(start.types,['Start'])
@@ -79,6 +91,26 @@ test('updates show estimates and short evidence without claiming to grant access
   for (const message of [progress,activity,gap]) {
     assert.deepEqual(message.types,['Update'])
     assert.match(message.impact,/permissions stay the same/)
+  }
+})
+
+test('all gap actions identify the source and keep conversion separate from starting work',()=>{
+  const note=describe('import_gap',{sourceNote:'103',text:'Missing rows'})
+  assert.match(note.action,/Import GAP: note #103 from job #147/)
+  assert.match(note.impact,/Keeps the note and adds one open gap/)
+  const gap={gapId:27,importance:'high',text:'Missing rows'}
+  for (const [decision,verb] of [['accepted','Accept'],['resolved','Resolve'],['dropped','Drop'],['moved','Turn']]) {
+    const review=describe('decide_gap',{...gap,decision},{currentStatus:'done',authorized:true})
+    assert.ok(review.action.startsWith(`${verb} gap #27 on job #147`))
+    assert.equal(review.change,'high · Missing rows')
+    if(decision==='moved') {
+      assert.deepEqual(review.types,['Create'])
+      assert.match(review.action,/Planned job/)
+      assert.match(review.impact,/one linked job.*separate request/)
+    } else {
+      assert.deepEqual(review.types,['Update'])
+      assert.match(review.impact,/removes its penalty.*permissions stay the same/)
+    }
   }
 })
 

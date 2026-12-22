@@ -255,3 +255,105 @@ def check_approvals(page,mcp,intercept):
     expect(page).to_have_url(home)
     expect(page).to_have_title('Default Project')
     print('Touch rejection and keyboard decisions matched request IDs, projects, saved values, grants, revocation and deletion')
+
+    # Use the same isolated project and initialized MCP client. All decisions go through the real inbox.
+    dialog=page.get_by_role('dialog',name='AI permissions')
+    def permissions(auto):
+        page.locator('button.access').click()
+        expect(dialog).to_contain_text('gap decisions and GAP: note imports')
+        expect(dialog).to_contain_text('keeps running when you or the AI change its plan')
+        expect(dialog).to_contain_text('even with Full access')
+        dialog.get_by_role('button',name='Full',exact=True).click()
+        dialog.get_by_role('switch').set_checked(auto)
+        dialog.get_by_role('button',name='Save permissions').click()
+        expect(dialog).to_be_hidden()
+        expect(page.locator('button.access')).to_have_text('AI permissions · Full'+(' · Auto on' if auto else ''))
+    page.set_viewport_size(dict(width=390,height=850))
+    permissions(False)
+    model=dict(id=start,model='Browser fixture model',reason='Rechecked the invoices',evidence='invoices.csv: 16 rows')
+    assert mcp('add_job_note',dict(id=start,kind='discovery',text='GAP: omitted invoices'))['status']=='approved'
+    ref=jobs(1)[start]['notes'][-1]['id']
+    proposal=propose('import_gap',1,sourceNote=ref,**model)
+    item=entry(page,proposal)
+    expect(item.locator('summary')).to_contain_text(f'Import GAP: note #{ref} from job #{start}')
+    item.locator('summary').press('Enter')
+    for s in ('Reported model','BrowserFixture','Reason','Supporting evidence',model['model'],model['reason'],model['evidence']):
+        expect(item.locator('.approval-body')).to_contain_text(s)
+    permissions(True)
+    assert mcp('get_request',dict(id=proposal['requestId']))['state']=='pending'
+    assert mcp('list_gaps',dict(id=start))==[]
+    receipt=decide(page,proposal)
+    gap=receipt['gapId']
+    assert jobs(1)[start]['notes'][-1]['id']==ref
+    permissions(False)
+    rejected=propose('decide_gap',1,gapId=gap,decision='dropped',**model)
+    expect(entry(page,rejected).locator('summary')).to_contain_text(f'Drop gap #{gap}')
+    decide(page,rejected,'Reject')
+    assert mcp('list_gaps',dict(id=start,status='open'))[0]['id']==gap
+    move=propose('decide_gap',1,gapId=gap,decision='moved',**model)
+    item=entry(page,move)
+    expect(item.locator('summary')).to_contain_text(f'Turn gap #{gap} on job #{start}')
+    expect(item.locator('summary')).to_contain_text('separate request')
+    item.locator('summary').press('Enter')
+    expect(item.locator('.approval-body')).to_contain_text(f'Job #{start} note #{ref}')
+    assert item.evaluate('el=>el.scrollWidth<=el.clientWidth+1 && document.documentElement.scrollWidth<=innerWidth')
+    picture(item,'gap-review')
+    linked=decide(page,move)['linkedJobId']
+    expect(page.locator('.decision')).to_contain_text(f'Created Planned job #{linked}')
+    assert jobs(1)[linked]['status']=='planned' and not allowed(1,linked)
+    run=propose('update_job_status',1,id=linked,status='inprogress')
+    decide(page,run)
+    assert allowed(1,linked)
+    permissions(True)
+    assert mcp('add_gap',dict(id=start,text='Verify totals',importance='high',reason='other',evidence='totals.csv'))['status']=='approved'
+    check=mcp('list_gaps',dict(id=start,status='open'))[0]['id']
+    result=mcp('decide_gap',dict(**model,gapId=check,decision='resolved'))
+    assert result['status']=='approved'
+    history=page.locator(f'article[data-job="{start}"] .job-progress')
+    history.locator('summary').press('Enter')
+    imported=history.locator(f'[data-gap="{gap}"]')
+    for s in (f'Request #{proposal["requestId"]}',f'Request #{move["requestId"]}',f'job #{linked}','Approved by owner','BrowserFixture',model['model'],model['evidence']):
+        expect(imported).to_contain_text(s)
+    resolved=history.locator(f'[data-gap="{check}"]')
+    for s in ('Decision · resolved','Auto mode',f'Request #{result["requestId"]}',model['reason'],model['evidence']):
+        expect(resolved).to_contain_text(s)
+    expect(page.locator('.pending')).to_have_count(0)
+    picture(history,'gap-history')
+    assert mcp('add_gap',dict(id=start,text='Manual verification',importance='low',reason='other',evidence='manual.csv'))['status']=='approved'
+    expect(page.locator('.gap-filter b')).to_have_text('1')
+    page.locator('.gap-filter').click()
+    view=page.locator('.gap-view')
+    view.get_by_label('Decision',exact=True).select_option('resolved')
+    view.get_by_label('Decision reason').fill('Checked on the dashboard')
+    evidence=view.get_by_label('Resolution evidence')
+    assert not evidence.evaluate('el=>el.checkValidity()')
+    evidence.fill('Manual check passed')
+    view.get_by_role('button',name='Save decision').click()
+    expect(view.locator('.gap-item')).to_have_count(0)
+    view.get_by_role('button',name='Close').click()
+    expect(history).to_contain_text('Manual check passed')
+    assert mcp('list_gaps',dict(id=start,status='resolved'))[-1]['decidedBy']=='Owner'
+    print('Gap review on a phone, Full with Auto off, toggle, rejection, import, linked job, separate start, Auto resolution, owner resolution and history passed')
+
+    # A legacy edit still needs review. Predict its effect from the target project, even across tabs.
+    keep=propose('edit_job',1,id=start,plan='Revised by request')
+    stop=propose('edit_job',other,id=renew,plan='Updated elsewhere')
+    expect(entry(page,keep).locator('summary')).to_contain_text('stays approved and running')
+    expect(entry(page,keep).locator('.approval-body')).not_to_contain_text('revokes existing execution approval')
+    expect(entry(page,stop).locator('summary')).to_contain_text('Revokes approval')
+    decide(page,stop,'Reject')
+    decide(page,keep)
+    assert allowed(1,start) and jobs(1)[start]['plan']=='Revised by request'
+    card=page.locator(f'article[data-job="{start}"]')
+    expand=card.locator('.job-card__expand')
+    if expand.get_attribute('aria-expanded')=='false':expand.click()
+    card.get_by_role('button',name='Edit plan',exact=True).click()
+    editor=card.locator('.work-editor')
+    expect(editor).to_contain_text('Saving keeps this job approved and running')
+    editor.locator('textarea').fill('Revised by owner')
+    editor.get_by_role('button',name='Save plan').click()
+    expect(editor).to_have_count(0)
+    assert allowed(1,start) and jobs(1)[start]['plan']=='Revised by owner'
+    expect(card).not_to_contain_text('Execution approval required')
+    expect(page.locator('.pending')).to_have_count(0)
+    print('Auto plan edits: per-project inbox, reviewed edit, owner save and continued execution passed')

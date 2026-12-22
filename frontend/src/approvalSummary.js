@@ -47,8 +47,10 @@ export function describeApproval(p) {
       const changes = []
       if (a.title) changes.push(title ? `Title: ${title} → ${a.title}` : `New title: ${a.title}`)
       if (a.plan) changes.push(planChange(p.currentPlan,a.plan))
+      const keep = p.authorized && p.keepsExecution
       return result('Edit',a.title ? `Edit job #${a.id}` : `Edit ${job}`,changes.join(' · '),
-        p.authorized ? revoked : 'Saves the changes. Work needs separate approval.',p.authorized && 'Permissions')
+        keep ? 'Auto is on. This job stays approved and running.' : p.authorized ? revoked : 'Saves the changes. Work needs separate approval.',
+        p.authorized && !keep && 'Permissions')
     }
     case 'update_job_status':
       if (running && ['running','inprogress'].includes(p.currentStatus)) return result('Permissions',`Authorize work on ${job}`,
@@ -63,6 +65,17 @@ export function describeApproval(p) {
       return result('Update',`Publish activity for ${job}`,brief(a.completed || a.step),update)
     case 'add_gap':
       return result('Update',`Record a gap for ${job}`,`${a.importance} · ${brief(a.text)}`,'Adds an open gap to the progress estimate. '+update)
+    case 'import_gap':
+      return result('Update',`Import GAP: note #${a.sourceNote} from ${job}`,`Medium · ${brief(a.text)}`,
+        'Keeps the note and adds one open gap to the estimate. '+update)
+    case 'decide_gap': {
+      const target = `gap #${a.gapId} on ${job}`
+      const detail = `${a.importance} · ${brief(a.text)}`
+      if (a.decision==='moved') return result('Create',`Turn ${target} into a Planned job`,detail,
+        'Closes the gap and creates one linked job. Starting it takes a separate request.')
+      const verb = {resolved:'Resolve',accepted:'Accept',dropped:'Drop'}[a.decision]
+      return result('Update',`${verb} ${target}`,detail,'Closes the gap and removes its penalty. '+update)
+    }
     case 'delete_job':
       return result('Delete',`Delete ${job}`,'',p.authorized ? 'Removes the job and revokes permission to work on it.' : 'Removes the job. You can undo this in History.',p.authorized && 'Permissions')
     case 'add_idea':

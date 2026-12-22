@@ -1,7 +1,7 @@
 import { statusLabel } from './status.js'
 
 export const names = {reopen_blocked:'Reopened · uncovered blocker',return_to_progress:'Returned to Inprogress · no open blockers',add_blocker:'Add blocker',add_workaround:'Add workaround',resolve_blocker:'Resolve blocker',
-  add_gap:'Record gap',set_job_progress:'Update estimate',report_job_activity:'Report job activity',decide_gap:'Gap decision',gap_weights:'Penalty weights changed',
+  add_gap:'Record gap',import_gap:'Import GAP: note',set_job_progress:'Update estimate',report_job_activity:'Report job activity',decide_gap:'Gap decision',gap_weights:'Penalty weights changed',
   update_workaround:'Update workaround',create_project:'Create project', move_job:'Move job', add_idea:'Add idea',create_job:'Create job', edit_job:'Edit job', update_job_status:'Change status',
   archive_job:'Archive job',restore_job:'Restore job',
   archive_idea:'Archive idea',restore_idea:'Restore idea',delete_idea:'Delete idea',

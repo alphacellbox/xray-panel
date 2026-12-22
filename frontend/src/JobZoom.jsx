@@ -1,20 +1,25 @@
 import { useLayoutEffect, useRef } from 'react'
 import { statusLabel } from './status'
-import { JobArticle, JobControls, JobNotes, ParkJob } from './JobCard'
+import { JobArticle, JobControls, JobNotes, ParkJob, OverviewControls } from './JobCard'
 import { ActivitySummary, ActivityDetails, PlanEditor } from './JobActivity'
 import { Progress } from './Gaps'
 import './JobZoom.css'
 
-export default function JobZoom({job,editor,action,busy,now,canArchive,openMove,zoom,close,error,children}) {
+export default function JobZoom({job,editor,action,busy,now,canArchive,openMove,zoom,close,error,children,overview}) {
   const dialog=useRef(null)
   useLayoutEffect(()=>{
     const view=dialog.current
+    const root=document.getElementById('root')
+    const scale=root.style.getPropertyValue('--panel-zoom')
+    const top=zoom.trigger.getBoundingClientRect().top
     view.showModal()
     return ()=>{
       view.close()
       const origin=zoom.trigger.isConnected ? zoom.trigger : document.querySelector(`[data-job="${zoom.id}"]`)
       origin?.focus({preventScroll:true})
-      window.scrollTo({left:zoom.x,top:zoom.y,behavior:'instant'})
+      if (origin && root.style.getPropertyValue('--panel-zoom') !== scale) {
+        window.scrollBy({top:origin.getBoundingClientRect().top-top,behavior:'instant'})
+      } else window.scrollTo({left:zoom.x,top:zoom.y,behavior:'instant'})
     }
   },[zoom])
 
@@ -30,10 +35,12 @@ export default function JobZoom({job,editor,action,busy,now,canArchive,openMove,
       </button>
     </div>
     <JobArticle job={job} openMove={openMove} className="job-zoom__body">
+      {overview && <div className="overview-project">{job.projectName}</div>}
       <h2 id="zoom-title">{job.title}</h2>
       {job.updatedAt && <small>Updated {new Date(job.updatedAt).toLocaleString()}</small>}
       {(job.offline || error) && <p className="error" role="alert">{job.offline ? 'Panel offline. Displayed information may be outdated.' : error}</p>}
       <div className="actions job-zoom__actions">
+        {overview && <OverviewControls {...fields}/>}
         <ParkJob job={job} busy={busy} action={action}/>
         {canArchive && <JobControls job={job} busy={busy} action={action} openMove={openMove}/>}
       </div>

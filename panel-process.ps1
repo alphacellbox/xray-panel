@@ -11,6 +11,9 @@ function Test-PanelOwner {
         }
     }
     if ($Port -eq 5173 -and $Name -eq 'node.exe') {
+        $dashboard = [regex]::Escape((Join-Path $base 'frontend\serve.mjs'))
+        if ($commandLine -match ('^(?:"[^"]*node(?:\.exe)?"|\S*node(?:\.exe)?)\s+"?'+$dashboard+'"?\s*$')) { return $true }
+        # Recognize the previous launcher to allow an owned upgrade or stop.
         $vite = [regex]::Escape((Join-Path $base 'frontend\node_modules\vite\bin\vite.js'))
         $normalized = $commandLine.Replace('\node_modules\.bin\..\','\node_modules\')
         return ($normalized -match ('(?:^|\s)"?'+$vite+'"?(?:\s|$)'))
@@ -45,6 +48,15 @@ function Test-PanelReady {
             return (!$process.HasExited -and $health.app -eq 'xray-panel')
         }
         $page = Invoke-WebRequest 'http://localhost:5173/' -UseBasicParsing -TimeoutSec 3 -MaximumRedirection 0
-        return (!$process.HasExited -and $page.StatusCode -eq 200 -and $page.Content.Contains('/src/main.jsx'))
+        return (!$process.HasExited -and $page.StatusCode -eq 200 -and $page.Headers['X-XRay-Panel'] -eq 'dashboard' -and $page.Content.Contains('id="root"'))
     } catch { return $false }
+}
+
+function Stop-PanelListener {
+    param([string]$Root,[int]$Port)
+    $proc=Get-PanelListener $Root $Port
+    if (!$proc) { return }
+    Write-Host "Stopping panel service $Port (PID $($proc.Id))."
+    if (!$proc.HasExited) { $proc.Kill() }
+    if (!$proc.WaitForExit(10000)) { throw "Panel service $Port has not stopped." }
 }

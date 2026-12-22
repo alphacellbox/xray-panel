@@ -51,7 +51,9 @@ export function PlanEditor({ job, action, busy, editor }) {
     {conflict && <p className="work-warning" role="alert">The saved plan changed. {draft.text === job.plan
       ? 'Your draft already matches it.' : 'Your draft is still here. Review the latest plan above before continuing.'}
       <button type="button" className="ghost work-small" onClick={()=>setDraft({...draft,base:version})}>I reviewed the change</button></p>}
-    {job.activity.authorized && <p className="work-warning">Saving revokes execution approval. Work needs a fresh approval to resume.</p>}
+    {job.activity.authorized && (job.autoMode
+      ? <small>Auto is on. Saving keeps this job approved and running.</small>
+      : <p className="work-warning">Saving revokes execution approval. Work needs a fresh approval to resume.</p>)}
     <div className="actions">
       <button className="ghost work-small" disabled={busy || conflict || !draft.text.trim() || draft.text.trim()===job.plan}>Save plan</button>
       <button className="ghost work-small" type="button" disabled={busy} onClick={()=>setDraft(null)}>Cancel</button>

@@ -7,6 +7,7 @@ import java.time.*;
 import java.util.*;
 import java.util.regex.Pattern;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.support.SqlArrayValue;
 import org.springframework.stereotype.Service;
 
 /** Public reports have their own ordering and never write to jobs or panel_execution.
@@ -53,7 +54,7 @@ class JobActivity {
         String value=text.replaceAll("[\\p{Cc}\\p{Cf}\\s]+"," ").strip();
         return value.codePointCount(0,value.length())<=length?value:value.substring(0,value.offsetByCodePoints(0,length-1))+"…";
     }
-    private static String field(JsonNode input,String name,int limit){
+    static String field(JsonNode input,String name,int limit){
         var node=input.path(name);
         String value=node.asText("").strip();
         require(node.isTextual() && !value.isBlank() && value.length()<=limit && !PRIVATE.matcher(value).find()
@@ -71,11 +72,11 @@ class JobActivity {
         var a=json.createObjectNode().put("kind",kind).put("eventId",key).put("revision",version(args,"revision"));
         if(kind.startsWith("tool")){
             String action=args.path("action").asText();
-            require(Set.of("read","command","edit","delegate","other").contains(action),"Invalid action category");
-            for(String k:List.of("step","next","completed","evidence"))require(!args.has(k),"Tool check-ins only accept a category");
+            require(Set.of("read","command","edit","delegate","other").contains(action),"Invalid action for "+kind);
+            for(String k:List.of("step","next","completed","evidence"))require(!args.has(k),"Field '"+k+"' is not allowed for "+kind+". Use 'action' for tool check-ins.");
             a.put("action",action);
         }else{
-            require(!args.has("action"),"Only tool check-ins accept a category");
+            require(!args.has("action"),"Field 'action' is not allowed for "+kind+". Only tool and toolFailure accept 'action'.");
             a.put("step",field(args,"step",180)).put("next",field(args,"next",180));
             if(kind.equals("milestone"))a.put("completed",field(args,"completed",180));
             else require(!args.has("completed"),"Only a milestone records a completed step");
@@ -138,7 +139,7 @@ class JobActivity {
             if(after.path("projectId").asLong()==project)state(project,job,actor,request,"move","Moved to this project","Review the plan before starting");
         }else if(op.equals("archive_job"))state(project,job,actor,request,"archive","Archived","Restore to review");
         else if(op.equals("restore_job"))state(project,job,actor,request,"restore","Restored","Review the plan before starting");
-        else if(scope)state(project,job,actor,request,"plan","Plan or title changed","Review the change before starting");
+        else if(scope)state(project,job,actor,request,"plan","Plan or title changed","Check the updated plan and execution approval");
         else if(op.equals("undo") && (before==null || before.isNull()))state(project,job,actor,request,"restore","Restored after deletion","Review the restored card");
         else if(op.equals("create_job") || op.equals("update_job_status") || before==null || !before.path("status").equals(after.path("status"))){
             switch(status){
@@ -180,6 +181,13 @@ class JobActivity {
         return data;
     }
     Map<Long,ObjectNode> summaries(long project,Long job){
+        return job==null ? summaries("j.project_id=?",project) : summaries("j.project_id=? and j.id=?",project,job);
+    }
+    // Job IDs are global. Each history, report and grant still joins on the current project.
+    Map<Long,ObjectNode> summariesForJobs(Set<Long> ids){
+        return summaries("j.id=any(?)",new SqlArrayValue("bigint",ids.toArray()));
+    }
+    private Map<Long,ObjectNode> summaries(String where,Object... args){
         var result=new LinkedHashMap<Long,ObjectNode>();
         String query="""
             select j.id as card, a.*, coalesce(h.id,0) as plan_revision, e.job_id is not null and j.status='running' and not j.archived as authorized
@@ -187,12 +195,12 @@ class JobActivity {
             left join lateral (select * from panel_job_activity where project_id=j.project_id and job_id=j.id order by id desc limit 1) a on true
             left join lateral (select id from panel_history where project_id=j.project_id and job_id=j.id and operation in %s order by id desc limit 1) h on true
             left join panel_execution e on e.project_id=j.project_id and e.job_id=j.id
-            where j.project_id=? %s
-            """.formatted(PLAN_OPS,job==null?"":"and j.id=?");
+            where %s
+            """.formatted(PLAN_OPS,where);
         db.query(query,rs->{
             ObjectNode s=rs.getObject("id")==null?json.createObjectNode().put("revision",0):event(rs);
             result.put(rs.getLong("card"),s.put("planRevision",rs.getLong("plan_revision")).put("authorized",rs.getBoolean("authorized")));
-        },job==null?new Object[]{project}:new Object[]{project,job});
+        },args);
         return result;
     }
     // Use the owner's immutable audit snapshots for plan versions, including pre-upgrade edits.

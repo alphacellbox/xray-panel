@@ -113,8 +113,27 @@ export function createPanel(request, publish, browser) {
     }
   }
 
-  async function change(path, fields, projectId) {
-    if (!board || offline || changing || projectId!==board.projectId) return false
+  function change(path, fields, projectId) {
+    return write(path, fields, projectId, projectId)
+  }
+
+  // An Overview gesture is scoped to the displayed job. The tab still owns the
+  // pending save, navigation guard and refresh, even when the job is elsewhere.
+  async function overviewAction(job, operation, fields, revision, viewer) {
+    if (!board || revision!==board.revision || !Number.isSafeInteger(job?.id) || job.id<1 ||
+        !board.projects.some(p=>p.id===job.projectId)) return false
+    if (operation==='remove_from_overview')
+      return change('/overview',{action:'remove',id:job.id,sourceProjectId:job.projectId,revision},viewer)
+    if (operation==='send_to_overview')
+      return write('/overview',{action:'send',id:job.id,revision},viewer,job.projectId)
+    if (!['edit_job','update_job_status','resolve_blocker','update_workaround','move_job','archive_job','restore_job','purge_job'].includes(operation)) return false
+    if (operation==='update_job_status' && (job.archived ||
+        (fields.status==='done' && (job.status==='done' || job.uncoveredBlockerIds?.length)))) return false
+    return write(`/jobs/${job.id}/action`,{...fields,action:operation,revision},viewer,job.projectId)
+  }
+
+  async function write(path, fields, viewer, projectId) {
+    if (!board || offline || changing || viewer!==board.projectId) return false
     const started = view
     changing=true
     sequence++
@@ -135,6 +154,7 @@ export function createPanel(request, publish, browser) {
     } catch (e) {
       if (started!==view) return false
       error = path==='/project/folder' ? (e.status===409 ? 'Board changed. Reopen Project folders and review the projects.' : 'Check the folder name and projects before trying again.')
+        : path==='/overview' ? (e.status===409 ? 'Overview changed. Review the refreshed list and try again.' : 'Could not save Overview. Check the list before retrying.')
         : path.endsWith('/action') ? (e.status===409 ? 'Board changed. Review the refreshed card and try again.' : 'Could not confirm the job change. Check the card before retrying.')
         : e.status===409 && path==='/ai-permissions' ? 'Permissions or project view changed. Reopen settings to review.'
           : e.status===409 ? 'Project changed. Check which project you’re viewing and try again.'
@@ -147,11 +167,11 @@ export function createPanel(request, publish, browser) {
     notify()
     return ok
   }
-  return { refresh, change, open, followHistory, dismiss() { error = ''; notify() } }
+  return { refresh, change, overviewAction, open, followHistory, dismiss() { error = ''; notify() } }
 }
 
 export async function request(path, method = 'GET', body) {
-  const r = await fetch('http://127.0.0.1:8090/api' + path, {
+  const r = await fetch('/api' + path, {
     method,
     cache: 'no-store',
     headers: method === 'GET' ? {} : { 'X-Panel-Action': 'panel', 'Content-Type': 'application/json' },

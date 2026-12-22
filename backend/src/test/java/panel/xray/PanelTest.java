@@ -42,6 +42,8 @@ class PanelTest {
         assertEquals("xray_panel_test",db.queryForObject("select current_database()",String.class));
         assertEquals(schema,db.queryForObject("select current_schema()",String.class));
         db.update("delete from panel_execution");
+        db.update("delete from panel_overview_jobs");
+        db.update("delete from panel_overview_projects");
         db.update("delete from panel_job_activity");
         db.update("delete from panel_progress");
         db.update("update panel_projects set gap_weights=default");
@@ -78,6 +80,79 @@ class PanelTest {
         assertEquals(error,result.path("isError").asBoolean(),body);
         if(error)return mapper.getNodeFactory().textNode(body);
         return mapper.readTree(body);
+    }
+
+    @Test void compactJobsPageByIdWithoutChangingFullPlansOrBoard()throws Exception{
+        long first=create(),second=activeFixture(),third=create();
+        var original=call("list_jobs",Map.of());
+        var board=mapper.valueToTree(panel.board(null));
+        var shortList=call("list_jobs",Map.of("compact",true));
+        assertEquals(3,shortList.size());
+        for(int i=0;i<3;i++){
+            var row=shortList.get(i);
+            assertEquals(6,row.size(),row.toString());
+            for(String key:List.of("id","title","status","updatedAt"))assertEquals(original.get(i).get(key),row.get(key));
+            assertTrue(row.at("/progress/estimate").isNull());
+            assertTrue(row.at("/progress/percent").isNull());
+            assertEquals(0,row.path("openBlockers").asInt(-1));
+        }
+        assertEquals("inprogress",shortList.at("/1/status").asText());
+        assertEquals(original,call("list_jobs",Map.of("compact",false)));
+        assertEquals(original.at("/1/plan"),activity(second).get("plan"));
+        assertEquals(board,mapper.valueToTree(panel.board(null)));
+        var page=call("list_jobs",Map.of("compact",true,"limit",2));
+        assertEquals(2,page.size());
+        assertEquals(third,page.at("/0/id").asLong());
+        assertEquals(second,page.at("/1/id").asLong());
+        create(); // A newer card does not move the second page.
+        var next=call("list_jobs",Map.of("compact",true,"limit",2,"before",second));
+        assertEquals(1,next.size());
+        assertEquals(first,next.at("/0/id").asLong());
+        assertTrue(call("list_jobs",Map.of("compact",true,"before",first)).isEmpty());
+        assertEquals(second,call("list_jobs",Map.of("compact",true,"status","inprogress","limit",1)).at("/0/id").asLong());
+        assertEquals(original.get(1),call("list_jobs",Map.of("limit",1,"before",third)).get(0));
+        for(var bad:List.of(Map.of("compact","yes"),Map.of("limit",0),Map.of("limit",501),Map.of("limit",1.1),Map.of("before",-1),Map.of("before","2"))){
+            var args=mapper.createObjectNode().put("projectId",1);
+            args.setAll((ObjectNode)mapper.valueToTree(bad));
+            rawCall("list_jobs",args,true);
+        }
+        panel.switchTo(1L,null,"Other");
+        assertTrue(call("list_jobs",Map.of("compact",true)).isEmpty());
+        assertEquals(4,call("list_jobs",Map.of("projectId",1,"compact",true)).size());
+    }
+
+    @Test void compactJobsShowAdjustedProgressAndAllOpenBlockers()throws Exception{
+        long job=create();
+        apply("set_job_progress",Map.of("id",job,"percent",95,"counted","19 of 20","reason","fixture"));
+        openGap(job);
+        apply("add_blocker",Map.of("id",job,"text","Covered but still open"));
+        String blocker=call("list_jobs",Map.of()).at("/0/notes/0/id").asText();
+        apply("add_workaround",Map.of("id",job,"blockerId",blocker,"text","Checked alternate file","outcome","successful"));
+        apply("add_blocker",Map.of("id",job,"text","Uncovered"));
+        var row=call("list_jobs",Map.of("compact",true)).get(0);
+        assertEquals(2,row.path("openBlockers").asInt());
+        assertEquals(95,row.at("/progress/percent").asInt());
+        assertEquals(85,row.at("/progress/estimate").asInt());
+        assertEquals(2,row.path("progress").size());
+        apply("resolve_blocker",Map.of("id",job,"blockerId",blocker,"resolution","Checked"));
+        assertEquals(1,call("list_jobs",Map.of("compact",true)).at("/0/openBlockers").asInt());
+        try{
+            gaps.enabled=false;
+            assertTrue(call("list_jobs",Map.of("compact",true)).at("/0/progress").isNull());
+        }finally{gaps.enabled=true;}
+    }
+
+    @Test void compactJobsKeepLargePlansOutOfMcpText()throws Exception{
+        db.update("insert into jobs(title,plan,status,created_at,updated_at) select 'Card '||n,repeat('long plan ',400),'planned',now(),now() from generate_series(1,70) n");
+        var response=mvc.perform(post("/mcp").contentType("application/json").content("""
+            {"id":1,"method":"tools/call","params":{"name":"list_jobs","arguments":{"projectId":1,"compact":true}}}
+            """)).andReturn().getResponse();
+        String text=mapper.readTree(response.getContentAsByteArray()).at("/result/content/0/text").asText();
+        assertTrue(text.length()<20_000,"MCP text length: "+text.length());
+        var rows=mapper.readTree(text);
+        assertEquals(70,rows.size());
+        assertFalse(text.contains("long plan"));
+        assertEquals("long plan ".repeat(400),activity(rows.at("/0/id").asLong()).path("plan").asText());
     }
 
     @Test void backgroundProjectsUseOwnPermissionsAndReports() throws Exception {
@@ -137,6 +212,143 @@ class PanelTest {
     private JsonNode activity(long job)throws Exception{return call("get_job_activity",Map.of("id",job));}
     private long activeFixture()throws Exception{
         return apply("create_job",Map.of("title","Work","plan","Original scope","status","inprogress"));
+    }
+    private JsonNode overview()throws Exception{
+        var response=mvc.perform(get("/api/overview")).andReturn().getResponse();
+        assertEquals(200,response.getStatus());
+        var view=mapper.readTree(response.getContentAsByteArray());
+        assertEquals(state.revision(),view.path("revision").asLong(-1));
+        return view;
+    }
+    private Map<Long,JsonNode> overviewCards()throws Exception{
+        var result=new HashMap<Long,JsonNode>();
+        for(var row:overview().path("jobs")){
+            assertNull(result.put(row.path("id").asLong(),row),"duplicate card");
+            assertTrue(row.path("plan").isTextual() && row.path("notes").isArray());
+            assertTrue(row.path("activity").has("planRevision"));
+        }
+        return result;
+    }
+    private ObjectNode overviewAction(long viewer,String action){
+        return mapper.createObjectNode().put("projectId",viewer).put("revision",state.revision()).put("action",action);
+    }
+    private void selectOverview(long project,boolean selected)throws Exception{
+        assertEquals(200,owner("overview",overviewAction(1,"project").put("targetProjectId",project).put("selected",selected)));
+    }
+    private long detailedOverviewJob()throws Exception{
+        long job=activeFixture();
+        apply("set_job_progress",Map.of("id",job,"percent",80,"reason","Checked four rows","counted","4 of 5 rows"));
+        long gap=openGap(job);
+        panel.gapAction(mapper.valueToTree(Map.of("projectId",state.active(),"revision",state.revision(),"id",job,"action","decide_gap",
+            "gapId",gap,"decision","resolved","reason","Found the rows","evidence","archive.csv")));
+        apply("add_gap",Map.of("id",job,"reason","other","text","Later review","importance","low","evidence","Demo","measured","1 row"));
+        apply("add_blocker",Map.of("id",job,"text","Source unavailable"));
+        String blocker=activity(job).at("/blockers/0/id").asText();
+        apply("add_workaround",Map.of("id",job,"blockerId",blocker,"text","Read cached rows","outcome","partial"));
+        apply("add_job_note",Map.of("id",job,"kind","discovery","text","Source project evidence"));
+        panel.permissions(state.active(),panel.permissionRevision(state.active()),List.of(),true);
+        panel.ownerAction(state.active(),job,state.revision(),"edit_job",mapper.createObjectNode()
+            .put("plan","Detailed source plan\n"+"LongWord".repeat(80)+"\nEnd of plan")
+            .set("planRevision",activity(job).get("planRevision")));
+        return job;
+    }
+    private void assertSameCard(long project,long id)throws Exception{
+        var response=mvc.perform(get("/api/board?projectId="+project)).andReturn().getResponse();
+        assertEquals(200,response.getStatus());
+        var board=mapper.readTree(response.getContentAsByteArray());
+        var card=overviewCards().get(id);
+        assertNotNull(card);
+        var expected=board.path(card.path("archived").asBoolean()?"archived":"jobs").get(0);
+        assertEquals(id,expected.path("id").asLong());
+        expected.fields().forEachRemaining(field->assertEquals(field.getValue(),card.get(field.getKey()),field.getKey()));
+        assertEquals(board.at("/activity/"+id),card.path("activity"));
+        assertEquals(board.path("autoMode"),card.path("autoMode"));
+        if(!board.has("progress"))assertFalse(card.has("progress"));
+        else assertEquals(board.path("progress").path(String.valueOf(id)).isMissingNode()?mapper.createObjectNode():board.at("/progress/"+id),card.path("progress"));
+    }
+    @Test void overviewMatchesEveryBoardFieldIncludingClosedGapsAndProjectPermissions()throws Exception{
+        long first=activeFixture();
+        long second=panel.switchTo(1L,null,"Source"),job=detailedOverviewJob();
+        long third=panel.switchTo(second,null,"Other"),outside=activeFixture();
+        selectOverview(1,true);
+        selectOverview(second,true);
+        assertSameCard(1,first);
+        assertSameCard(second,job);
+        var cards=overviewCards();
+        assertFalse(cards.get(first).path("autoMode").asBoolean());
+        assertTrue(cards.get(job).path("autoMode").asBoolean());
+        assertEquals(2,cards.get(job).at("/progress/gaps").size());
+        assertEquals(1,cards.get(job).at("/progress/open").asInt());
+        assertFalse(cards.containsKey(outside));
+        assertEquals(200,owner("overview",overviewAction(second,"send").put("id",job)));
+        panel.ownerAction(second,job,state.revision(),"archive_job",mapper.createObjectNode());
+        assertSameCard(second,job);
+        try{gaps.enabled=false;assertSameCard(second,job);}finally{gaps.enabled=true;}
+        assertEquals(third,state.active());
+    }
+    @Test void overviewProjectsTrackOriginalJobsAndOnlyExplicitDoneChangesHistory()throws Exception{
+        long a=activeFixture(),later=create();
+        long second=panel.switchTo(1L,null,"Second");
+        long b=activeFixture();
+        long third=panel.switchTo(second,null,"Outside");
+        long outside=activeFixture(),manual=create();
+        var previous=mapper.valueToTree(List.of(panel.history(null,1L),panel.history(null,second),panel.history(null,third)));
+        var original=call("list_jobs",Map.of("projectId",third));
+        assertTrue(overviewCards().isEmpty());
+        selectOverview(1,true);
+        selectOverview(second,true);
+        assertEquals(Set.of(a,b),overviewCards().keySet());
+        assertEquals("Second",overviewCards().get(b).path("projectName").asText());
+        assertEquals(second,overviewCards().get(b).path("projectId").asLong());
+        assertEquals("inprogress",overviewCards().get(b).path("status").asText());
+        for(int i=0;i<2;i++)assertEquals(200,owner("overview",overviewAction(third,"send").put("id",manual)));
+        assertEquals(Set.of(a,b,manual),overviewCards().keySet());
+        assertEquals("planned",overviewCards().get(manual).path("status").asText());
+        assertEquals(200,owner("overview",overviewAction(1,"remove").put("sourceProjectId",third).put("id",manual)));
+        assertEquals(Set.of(a,b),overviewCards().keySet());
+        assertEquals(200,owner("overview",overviewAction(third,"send").put("id",manual)));
+        assertFalse(overviewCards().containsKey(outside));
+        assertEquals(original,call("list_jobs",Map.of("projectId",third)));
+        assertEquals(previous,mapper.valueToTree(List.of(panel.history(null,1L),panel.history(null,second),panel.history(null,third))));
+        assertEquals(third,state.active());
+        assertTrue(allowed(second,b));
+        assertFalse(allowed(third,manual));
+        panel.ownerAction(1,later,state.revision(),"update_job_status",mapper.createObjectNode().put("status","inprogress"));
+        assertEquals(Set.of(a,b,manual,later),overviewCards().keySet());
+        assertEquals(200,owner("jobs/"+b+"/action",Map.of("projectId",second,"revision",state.revision(),"action","update_job_status","status","done")));
+        assertEquals("done",overviewCards().get(b).path("status").asText());
+        assertFalse(allowed(second,b));
+        assertEquals(b,((Number)panel.history(null,second).getFirst().get("jobId")).longValue());
+        assertEquals(2,panel.history(null,second).size());
+        assertEquals(2,panel.history(null,third).size());
+        assertEquals(200,owner("overview",overviewAction(1,"remove").put("sourceProjectId",second).put("id",b)));
+        selectOverview(second,false);
+        selectOverview(second,true);
+        assertFalse(overviewCards().containsKey(b));
+        assertEquals(200,owner("overview",overviewAction(second,"send").put("id",b)));
+        assertEquals(Set.of(a,b,manual,later),overviewCards().keySet());
+    }
+    @Test void overviewRejectsStaleAndMismatchedChangesAndKeepsCompletionChecks()throws Exception{
+        long job=activeFixture();
+        apply("add_blocker",Map.of("id",job,"text","Needs review"));
+        long second=panel.switchTo(1L,null,"Observer");
+        var stale=overviewAction(1,"send").put("id",job);
+        selectOverview(1,true);
+        assertEquals(409,owner("overview",stale));
+        assertEquals(409,owner("overview",overviewAction(second,"send").put("id",job)));
+        assertEquals(409,owner("overview",overviewAction(1,"remove").put("sourceProjectId",second).put("id",job)));
+        assertEquals(400,owner("overview",overviewAction(1,"project").put("targetProjectId",1).put("selected","false")));
+        assertEquals(400,owner("overview",overviewAction(1,"done").put("id",job)));
+        assertEquals(400,mvc.perform(post("/api/overview").contentType("application/json").content("{}")).andReturn().getResponse().getStatus());
+        assertEquals(1,overviewCards().get(job).path("uncoveredBlockerIds").size());
+        assertEquals(400,owner("jobs/"+job+"/action",Map.of("projectId",1,"revision",state.revision(),"action","update_job_status","status","done")));
+        assertEquals("inprogress",overviewCards().get(job).path("status").asText());
+        assertEquals(200,owner("overview",overviewAction(1,"send").put("id",job)));
+        assertEquals(200,owner("jobs/"+job+"/action",Map.of("projectId",1,"revision",state.revision(),"action","archive_job")));
+        assertTrue(overviewCards().get(job).path("archived").asBoolean());
+        assertEquals(400,owner("jobs/"+job+"/action",Map.of("projectId",1,"revision",state.revision(),"action","update_job_status","status","done")));
+        assertEquals(200,owner("jobs/"+job+"/action",Map.of("projectId",1,"revision",state.revision(),"action","purge_job","confirmTitle","Work")));
+        assertTrue(overviewCards().isEmpty());
     }
     private ObjectNode report(long job)throws Exception{
         return mapper.createObjectNode().put("projectId",state.active()).put("id",job).put("kind","step")
@@ -262,6 +474,106 @@ class PanelTest {
         assertEquals("approved",call("edit_job",Map.of("id",job,"plan","Corrected","planRevision",restored.get("planRevision"))).get("status").asText());
         assertEquals("Corrected",activity(job).get("plan").asText());
         assertFalse(allowed(1,job));
+    }
+
+    @Test void autoPlanEditsKeepTheSameGrantForMcpAndOwner()throws Exception{
+        long job=activeFixture();
+        panel.permissions(1,panel.permissionRevision(1),allBoardActions(),true);
+        var initial=activity(job).get("planRevision");
+        String grant="select xmin::text from panel_execution where project_id=1 and job_id=?";
+        String original=db.queryForObject(grant,String.class,job);
+        var edit=Map.of("projectId",1,"id",job,"planRevision",initial,"plan","New steps","title","Revised");
+        assertEquals("approved",call("edit_job",edit).path("status").asText());
+        assertTrue(allowed(1,job));
+        var latest=activity(job);
+        assertEquals("New steps",latest.get("plan").asText());
+        assertTrue(latest.at("/current/authorized").asBoolean());
+        assertNotEquals(initial,latest.get("planRevision"));
+        rawCall("edit_job",edit,true);
+        assertTrue(allowed(1,job));
+        assertEquals(200,owner("jobs/"+job+"/action",Map.of("projectId",1,"action","edit_job",
+            "revision",state.revision(),"planRevision",latest.get("planRevision"),"plan","Owner correction")));
+        assertTrue(allowed(1,job));
+        assertEquals(original,db.queryForObject(grant,String.class,job));
+        assertEquals("Owner correction",activity(job).get("plan").asText());
+        assertEquals(3,activity(job).get("plans").size());
+        assertTrue(mapper.valueToTree(panel.board(null)).path("pending").isEmpty());
+        undo();
+        assertEquals("New steps",activity(job).get("plan").asText());
+        assertTrue(allowed(1,job));
+        assertEquals(original,db.queryForObject(grant,String.class,job));
+        assertEquals("approved",call(JobActivity.REPORT,report(job)).path("status").asText());
+    }
+
+    @Test void autoPlanEditsUseTheRequestProjectAtDecisionTime()throws Exception{
+        long job=activeFixture();
+        long edit=propose("edit_job",Map.of("id",job,"plan","Reviewed update","planRevision",activity(job).get("planRevision")));
+        long other=panel.switchTo(1L,null,"Other board");
+        panel.permissions(1,panel.permissionRevision(1),List.of(),true);
+        var preview=mapper.valueToTree(panel.board(null,other)).at("/pending/0");
+        assertEquals(edit,preview.path("id").asLong());
+        assertTrue(preview.path("keepsExecution").asBoolean());
+        assertEquals(409,browser("requests/"+edit+"/approve?projectId="+other));
+        assertEquals(200,browser("requests/"+edit+"/approve?projectId=1"));
+        assertTrue(allowed(1,job));
+        assertFalse(allowed(other,job));
+        long legacy=propose("edit_job",Map.of("projectId",1,"id",job,"plan","Legacy update"));
+        panel.permissions(other,panel.permissionRevision(other),List.of(),true);
+        panel.permissions(1,panel.permissionRevision(1),List.of("edit_job"),false);
+        assertFalse(mapper.valueToTree(panel.board(null,other)).at("/pending/0/keepsExecution").asBoolean(true));
+        assertEquals(200,browser("requests/"+legacy+"/approve?projectId=1"));
+        assertFalse(allowed(1,job));
+    }
+
+    private long autoStartedJob()throws Exception{
+        var start=call("create_job",Map.of("title","Work","plan","Original scope","status","inprogress"));
+        assertEquals("approved",start.path("status").asText());
+        return start.get("jobId").asLong();
+    }
+
+    @Test void autoPlanEditsNeverStartOrRestartWork()throws Exception{
+        panel.permissions(1,panel.permissionRevision(1),List.of("edit_job"),true);
+        for(String status:List.of("planned","paused","backlog","done","blocked","revoked","archived")){
+            long job=autoStartedJob();
+            if(status.equals("revoked")){
+                assertEquals(200,owner("governance",Map.of("projectId",1,"revokeJob",job,"version",state.revision())));
+            }else if(status.equals("archived")){
+                panel.ownerAction(1,job,state.revision(),"archive_job",mapper.createObjectNode());
+                rawCall("edit_job",Map.of("projectId",1,"id",job,"plan","Ignore archive"),true);
+                assertFalse(allowed(1,job));
+                continue;
+            }else{
+                if(status.equals("blocked"))apply("add_blocker",Map.of("id",job,"text","Waiting"));
+                panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.createObjectNode().put("status",status));
+            }
+            assertFalse(allowed(1,job),status);
+            var before=activity(job);
+            assertEquals(status.equals("revoked")?"inprogress":status,before.path("status").asText());
+            assertEquals("approved",call("edit_job",Map.of("id",job,"plan","Changed while "+status,
+                "planRevision",before.get("planRevision"))).path("status").asText());
+            assertEquals(before.get("status"),activity(job).get("status"));
+            assertFalse(allowed(1,job),status);
+        }
+    }
+
+    @Test void autoPlanEditsRespectRevocationPendingReviewAndTitleOnlyEdits()throws Exception{
+        long job=activeFixture();
+        panel.permissions(1,panel.permissionRevision(1),List.of("edit_job"),true);
+        long legacy=propose("edit_job",Map.of("id",job,"plan","Needs review"));
+        assertEquals(200,owner("governance",Map.of("projectId",1,"revokeJob",job,"version",state.revision())));
+        assertFalse(mapper.valueToTree(panel.board(null)).at("/pending/0/keepsExecution").asBoolean(true));
+        assertEquals(200,browser("requests/"+legacy+"/approve"));
+        assertFalse(allowed(1,job));
+        undo();
+        assertFalse(allowed(1,job));
+        for(boolean repeatPlan:List.of(false,true)){
+            long rename=autoStartedJob();
+            var edit=mapper.createObjectNode().put("id",rename).put("title","Renamed")
+                .put("planRevision",activity(rename).path("planRevision").asLong());
+            if(repeatPlan)edit.put("plan","Original scope");
+            assertEquals("approved",call("edit_job",edit).path("status").asText());
+            assertFalse(allowed(1,rename));
+        }
     }
 
     @Test void activityDecisionsAndRetriesAreSeparateFromPermission()throws Exception{
@@ -635,6 +947,41 @@ class PanelTest {
     }
     @Test
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PANEL_BROWSER_TEST",matches="1")
+    void syntheticOverviewBrowser(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
+        long first=activeFixture(),later=create();
+        long blocked=apply("create_job",Map.of("title","Check input","plan","Wait for review","status","inprogress"));
+        apply("add_blocker",Map.of("id",blocked,"text","Waiting for review"));
+        long second=panel.switchTo(1L,null,"Mobile"),peer=detailedOverviewJob();
+        for(int i=0;i<31;i++)assertEquals("approved",call(JobActivity.REPORT,report(peer)
+            .put("step","Source batch "+i).put("kind","milestone").put("completed","Reviewed batch "+i)
+            .put("evidence","Source evidence "+i)).path("status").asText());
+        long third=panel.switchTo(second,null,"Outside");
+        activeFixture();
+        create();
+        db.update("insert into panel_projects(name) select 'Extra project '||n from generate_series(1,80) n");
+        db.update("insert into panel_projects(name) values (?)","LongName".repeat(12));
+        var outside=call("list_jobs",Map.of());
+        var history=mapper.valueToTree(panel.history(null,third));
+        browserFixture(port,"overview");
+        assertEquals(third,state.active());
+        assertEquals(outside,call("list_jobs",Map.of()));
+        assertEquals(history,mapper.valueToTree(panel.history(null,third)));
+        assertFalse(allowed(1,first));
+        assertFalse(allowed(second,peer));
+        assertTrue(allowed(1,later));
+        assertTrue(allowed(1,blocked));
+        assertEquals("Saved from Overview",activityFor(second,peer).path("plan").asText());
+        assertEquals(0,activityFor(second,peer).path("blockers").size());
+        assertEquals("Original scope",activityFor(1,first).path("plan").asText());
+        assertEquals(1,call("list_gaps",Map.of("projectId",second,"id",peer,"status","open")).size());
+        assertEquals(1,panel.history(null,second).stream().filter(r->"update_job_status".equals(r.get("operation"))).count());
+        assertEquals(2,panel.history(null,1L).stream().filter(r->"update_job_status".equals(r.get("operation"))).count());
+    }
+    private JsonNode activityFor(long project,long id)throws Exception{
+        return call("get_job_activity",Map.of("projectId",project,"id",id));
+    }
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PANEL_BROWSER_TEST",matches="1")
     void syntheticApprovalsBrowser(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
         browserFixture(port,"approvals");
     }
@@ -655,6 +1002,11 @@ class PanelTest {
         var uuid=UUID.randomUUID().toString();
         long job=apply("create_job",Map.of("projectId",1,"title","Fixture","plan","Native check","status","inprogress"));
         claudeWrite(port,uuid,job,"allow");
+        panel.permissions(1,panel.permissionRevision(1),List.of("edit_job"),true);
+        assertEquals("approved",call("edit_job",Map.of("id",job,"plan","Continue the native check",
+            "planRevision",activity(job).get("planRevision"))).path("status").asText());
+        claudeWrite(port,uuid,job,"allow");
+        panel.permissions(1,panel.permissionRevision(1),List.of(),false);
         panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.createObjectNode().put("status","paused"));
         claudeWrite(port,uuid,job,"deny");
         panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.createObjectNode().put("status","inprogress"));
@@ -664,10 +1016,26 @@ class PanelTest {
         claudeWrite(port,uuid,job,"deny");
     }
 
-    private void claudeWrite(int port,String uuid,long job,String expected) throws Exception {
+    @Test
+    @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PANEL_CLAUDE_TEST",matches="1")
+    void nativeClaudeSelectsProjectBeforeFirstTool(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
+        long strict=panel.switchTo(1L,null,"Strict project");
+        long approved=activeFixture();
+        assertEquals(200,owner("governance",Map.of("projectId",strict,"scope","local","version",0,"rules",Map.of("strict",true))));
+        assertTrue(allowed(strict,approved));
+        for(String scenario:List.of("inherited","forwarded","reply","quoted","independent","strict")){
+            String expected=List.of("inherited","forwarded","reply").contains(scenario)?"allow":"deny";
+            claudeWrite(port,UUID.randomUUID().toString(),0,expected,scenario,Long.toString(strict));
+        }
+        assertTrue(allowed(strict,approved));
+    }
+
+    private void claudeWrite(int port,String uuid,long job,String expected,String... scenario) throws Exception {
         var builder=new ProcessBuilder("node","../tests/claude-native.mjs",String.valueOf(port),uuid,expected);
-        builder.environment().put("XRAY_PROJECT_ID","1");
-        builder.environment().put("XRAY_JOB_ID",Long.toString(job));
+        if(scenario.length==0){
+            builder.environment().put("XRAY_PROJECT_ID","1");
+            builder.environment().put("XRAY_JOB_ID",Long.toString(job));
+        }else builder.command().addAll(List.of(scenario));
         var process=builder.redirectErrorStream(true).start();
         if(!process.waitFor(55,TimeUnit.SECONDS)){
             process.destroyForcibly();
@@ -1196,6 +1564,74 @@ class PanelTest {
     }
 
     @org.springframework.beans.factory.annotation.Autowired GapService gapService;
+    @Test void appliedGapReceiptsDistinguishRequestAndGapIds()throws Exception{
+        long job=activeFixture();
+        var add=Map.of("id",job,"text","Review two rows","importance","high","reason","other","evidence","rows.csv");
+        var pending=call("add_gap",add);
+        long request=pending.get("requestId").asLong();
+        assertFalse(pending.has("gapId"));
+        assertFalse(call("get_request",Map.of("id",request)).has("gapId"));
+        assertEquals(200,browser("requests/"+request+"/approve"));
+        var manual=call("get_request",Map.of("id",request));
+        var first=call("list_gaps",Map.of("id",job)).get(0).get("id");
+        assertEquals(first,manual.get("gapId"),manual.toString());
+        assertEquals(request,manual.get("id").asLong());
+        long rejected=propose("add_gap",add);
+        assertEquals(200,browser("requests/"+rejected+"/reject"));
+        assertFalse(call("get_request",Map.of("id",rejected)).has("gapId"));
+        panel.permissions(1,panel.permissionRevision(1),List.of("add_gap"));
+        var automatic=call("add_gap",add);
+        var second=call("list_gaps",Map.of("id",job)).get(1).get("id");
+        assertNotEquals(first,second);
+        assertEquals(second,automatic.get("gapId"));
+        assertEquals(second,call("get_request",Map.of("id",automatic.get("requestId"))).get("gapId"));
+        assertEquals(first,call("get_request",Map.of("id",request)).get("gapId"));
+        assertEquals(automatic.get("id"),automatic.get("requestId"));
+        assertEquals(job,automatic.get("jobId").asLong());
+    }
+
+    @Test void gapListErrorsShowOpenIdsAndRejectDuplicatesWithoutWriting()throws Exception{
+        long job=activeFixture(),first=openGap(job),second=openGap(job);
+        var before=gaps.state(1,job);
+        var args=mapper.createObjectNode().put("projectId",1).put("id",job).put("percent",50)
+            .put("reason","Two rows").put("counted","1/2");
+        for(var ids:List.of(List.of(Long.MAX_VALUE),List.of(first,first),List.of(first),List.of("private text"))){
+            args.set("gaps",mapper.valueToTree(ids));
+            String error=rawCall("set_job_progress",args,true).asText();
+            assertTrue(error.contains("Open gap IDs: ["+first+", "+second+"]"),error);
+            assertFalse(error.contains("private text"));
+            assertEquals(before,gaps.state(1,job));
+        }
+        args.putArray("gaps").add(second).add(first);
+        apply("set_job_progress",args);
+        assertEquals(50,gaps.state(1,job).path("percent").asInt());
+    }
+
+    @Test void activityMilestoneNamesTheDisallowedFieldAndKeepsRevisionGuard()throws Exception{
+        long job=activeFixture();
+        var a=report(job).put("kind","milestone").put("completed","Checked inputs").put("evidence","2 files")
+            .put("action","read");
+        var stale=report(job);
+        String error=rawCall(JobActivity.REPORT,a,true).asText();
+        assertTrue(error.contains("action") && error.contains("milestone"),error);
+        a.remove("action");
+        assertEquals("approved",call(JobActivity.REPORT,a).path("status").asText());
+        assertTrue(rawCall(JobActivity.REPORT,stale,true).asText().contains("Outdated activity. Read get_job_activity"));
+    }
+
+    @Test void panelHookDistinguishesOutageInvalidScopeAndPause(@org.springframework.boot.test.web.server.LocalServerPort int port)throws Exception{
+        long active=activeFixture(),paused=apply("create_job",Map.of("title","Paused","plan","Wait","status","paused"));
+        var process=new ProcessBuilder("node","../tests/hook-errors.mjs",String.valueOf(port),String.valueOf(active),String.valueOf(paused))
+            .redirectErrorStream(true).start();
+        if(!process.waitFor(30,TimeUnit.SECONDS)){
+            process.destroyForcibly();
+            fail("Hook error fixture timed out");
+        }
+        String result=new String(process.getInputStream().readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);
+        assertEquals(0,process.exitValue(),result);
+        System.out.println(result);
+    }
+
     @Test void gapRollbackKeepsData() throws Exception {
         long job=create();
         apply("add_gap",Map.of("id",job,"text","Check","importance","low","reason","other","evidence","test.csv"));
@@ -1234,13 +1670,15 @@ class PanelTest {
         assertEquals(200,browser("requests/"+stale+"/reject"));
         var gap=call("list_gaps",Map.of("id",job,"status","open")).get(0);
         assertEquals(85,call("list_jobs",Map.of()).at("/0/progress/estimate").asInt());
-        assertTrue(rawCall("decide_gap",Map.of("projectId",1,"id",job,"decision","accepted"),true).asText().contains("Owner only"));
+        rawCall("decide_gap",Map.of("projectId",1,"id",job,"decision","accepted"),true);
         assertThrows(IllegalArgumentException.class,()->panel.propose("update_job_status",mapper.valueToTree(doneRequest(job)),"test"));
         panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",state.revision(),"action","weights","low",0,"medium",2,"high",8)));
         assertEquals(87,call("list_jobs",Map.of()).at("/0/progress/estimate").asInt());
         panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",state.revision(),"id",job,"action","decide_gap","gapId",gap.get("id"),"decision","moved","reason","Follow up")));
         var moved=call("list_gaps",Map.of("status","moved")).get(0);
         assertEquals(call("list_jobs",Map.of()).at("/0/id"),moved.get("linkedJobId"));
+        assertEquals("Owner",moved.path("decidedBy").asText());
+        assertFalse(moved.has("decisionReview"));
         assertEquals(95,call("list_jobs",Map.of()).at("/1/progress/estimate").asInt());
         apply("add_job_note",Map.of("id",job,"kind","discovery","text","GAP: missing test"));
         var note=call("list_jobs",Map.of()).at("/1/notes/0/id").asText();
@@ -1248,6 +1686,286 @@ class PanelTest {
         assertEquals(1,call("list_gaps",Map.of("status","open")).size());
         panel.switchTo(1L,null,"Other");
         assertTrue(call("list_gaps",Map.of()).isEmpty());
+    }
+
+    private long openGap(long job)throws Exception{
+        apply("add_gap",Map.of("id",job,"text","Missing rows","importance","high","reason","other","evidence","original.csv"));
+        var items=call("list_gaps",Map.of("id",job,"status","open"));
+        return items.get(items.size()-1).get("id").longValue();
+    }
+    private ObjectNode gapRequest(long job){
+        return mapper.createObjectNode().put("projectId",1).put("id",job).put("model","Fixture model")
+            .put("reason","Checked the source").put("evidence","rows.csv: 20 of 20");
+    }
+    private ObjectNode gapDecision(long job,long gap,String decision){
+        return gapRequest(job).put("gapId",gap).put("decision",decision);
+    }
+    private List<String> allBoardActions(){
+        return ((List<?>)panel.board(null).get("actionOptions")).stream().map(Object::toString).toList();
+    }
+    private JsonNode gapReceipt(String op,ObjectNode args,boolean auto)throws Exception{
+        long job=args.path("id").asLong();
+        var before=gaps.state(1,job);
+        var result=call(op,args);
+        long request=result.get("requestId").asLong();
+        assertEquals(auto?"approved":"pending",result.get("status").asText());
+        if(!auto){
+            assertEquals(before,gaps.state(1,job));
+            var pending=mapper.valueToTree(panel.board(null)).at("/pending/0");
+            assertEquals(request,pending.path("id").asLong());
+            assertTrue(pending.path("actor").asText().startsWith("Codex-test · "));
+            for(String field:List.of("model","evidence","reason"))assertEquals(args.get(field),pending.path("args").get(field));
+            assertEquals(200,browser("requests/"+request+"/approve?projectId=1"));
+        }
+        var receipt=call("get_request",Map.of("id",request));
+        assertEquals("approved",receipt.path("state").asText());
+        assertEquals(job,receipt.path("jobId").asLong());
+        assertTrue(receipt.path("gapId").asLong()>0);
+        if(auto)for(String key:List.of("gapId","decision","linkedJobId","sourceNote"))assertEquals(receipt.get(key),result.get(key));
+        assertEquals(409,browser("requests/"+request+"/approve?projectId=1"));
+        return receipt;
+    }
+
+    @Test void modelGapDecisionsUseAutoIndependentlyOfBoardActions()throws Exception{
+        for(boolean auto:List.of(false,true)){
+            for(String decision:List.of("resolved","accepted","dropped")){
+                panel.permissions(1,panel.permissionRevision(1),List.of(),false);
+                long job=create(),gap=openGap(job);
+                apply("set_job_progress",Map.of("id",job,"percent",100,"reason","Fixtures","counted","20 rows","gaps",List.of(gap)));
+                panel.ownerAction(1,job,state.revision(),"update_job_status",mapper.createObjectNode().put("status","done"));
+                assertEquals(90,gaps.state(1,job).get("estimate").asInt());
+                panel.permissions(1,panel.permissionRevision(1),auto?List.of():allBoardActions(),auto);
+                var args=gapDecision(job,gap,decision);
+                var receipt=gapReceipt("decide_gap",args,auto);
+                assertEquals(decision,receipt.get("decision").asText());
+                var item=call("list_gaps",Map.of("id",job,"status",decision)).get(0);
+                assertEquals(item,call("list_gaps",Map.of("id",job,"status","closed")).get(0));
+                assertEquals("original.csv",item.path("evidence").asText());
+                assertEquals(args.get("evidence"),item.get("decisionEvidence"));
+                assertEquals(args.get("reason"),item.get("decisionReason"));
+                assertTrue(item.hasNonNull("decidedAt"));
+                assertEquals(args.get("model"),item.at("/decisionReview/model"));
+                assertEquals(auto?"automatic":"review",item.at("/decisionReview/mode").asText());
+                assertEquals(receipt.get("id"),item.at("/decisionReview/requestId"));
+                assertEquals(item.get("decidedBy"),item.at("/decisionReview/client"));
+                assertTrue(item.path("decidedBy").asText().startsWith("Codex-test · "));
+                assertFalse(item.toString().contains(session));
+                var after=gaps.state(1,job);
+                assertEquals(0,after.get("open").asInt());
+                assertEquals(100,after.get("estimate").asInt());
+                assertFalse(after.has("reported"));
+                assertEquals(90,after.at("/history/2/previous").asInt());
+                assertEquals(item.get("decidedBy"),after.at("/history/2/actor"));
+                assertEquals("done",activity(job).get("status").asText());
+                assertFalse(allowed(1,job));
+                rawCall("decide_gap",args,true);
+                assertEquals(after,gaps.state(1,job));
+            }
+        }
+    }
+
+    @Test void linkedGapCreatesOnePlannedJobThenModelCanStartIt()throws Exception{
+        for(boolean auto:List.of(false,true)){
+            panel.permissions(1,panel.permissionRevision(1),List.of(),false);
+            long job=activeFixture(),gap=openGap(job);
+            int before=call("list_jobs",Map.of()).size();
+            panel.permissions(1,panel.permissionRevision(1),auto?List.of():allBoardActions(),auto);
+            var args=gapDecision(job,gap,"moved");
+            var receipt=gapReceipt("decide_gap",args,auto);
+            long linked=receipt.get("linkedJobId").asLong();
+            assertNotEquals(job,linked);
+            assertEquals(linked,call("list_gaps",Map.of("id",job,"status","moved")).at("/0/linkedJobId").asLong());
+            rawCall("decide_gap",args,true);
+            assertEquals(before+1,call("list_jobs",Map.of()).size());
+            assertTrue(allowed(1,job));
+            assertFalse(allowed(1,linked));
+            var created=activity(linked);
+            assertEquals("planned",created.get("status").asText());
+            assertTrue(created.get("title").asText().contains("Gap #"+gap+" from job #"+job));
+            for(String s:List.of("Missing rows","original.csv","Checked the source","rows.csv: 20 of 20"))
+                assertTrue(created.get("plan").asText().contains(s));
+            var start=call("update_job_status",Map.of("projectId",1,"id",linked,"status","inprogress"));
+            assertEquals(auto?"approved":"pending",start.get("status").asText());
+            assertEquals(auto,allowed(1,linked));
+            if(!auto)assertEquals(200,browser("requests/"+start.get("requestId").asLong()+"/approve?projectId=1"));
+            assertTrue(allowed(1,linked));
+            assertEquals("inprogress",activity(linked).get("status").asText());
+            assertEquals(receipt,call("get_request",Map.of("id",receipt.get("id"))));
+        }
+    }
+
+    @Test void gapImportsKeepSourceAndIndependentDecisionAudit()throws Exception{
+        for(boolean auto:List.of(false,true)){
+            panel.permissions(1,panel.permissionRevision(1),List.of(),false);
+            long job=create();
+            apply("add_job_note",Map.of("id",job,"kind","discovery","text","GAP: missing invoice"));
+            var note=call("list_jobs",Map.of()).at("/0/notes/0");
+            var args=gapRequest(job).put("sourceNote",note.path("id").asText());
+            panel.permissions(1,panel.permissionRevision(1),auto?List.of():allBoardActions(),auto);
+            var receipt=gapReceipt("import_gap",args,auto);
+            long gap=receipt.get("gapId").asLong();
+            assertEquals(note.get("id"),receipt.get("sourceNote"));
+            assertEquals(note,call("list_jobs",Map.of()).at("/0/notes/0"));
+            var item=call("list_gaps",Map.of("id",job,"status","open")).get(0);
+            assertEquals(gap,item.get("id").asLong());
+            assertEquals("missing invoice",item.get("text").asText());
+            assertEquals("other",item.get("reason").asText());
+            assertEquals("medium",item.get("importance").asText());
+            assertEquals(5,gaps.state(1,job).get("penalty").asInt());
+            assertTrue(gaps.state(1,job).get("estimate").isNull());
+            assertEquals(receipt.get("id"),item.at("/importReview/requestId"));
+            assertEquals(auto?"automatic":"review",item.at("/importReview/mode").asText());
+            for(String key:List.of("model","reason","evidence"))assertEquals(args.get(key),item.path("importReview").get(key));
+            rawCall("import_gap",args,true);
+            gapReceipt("decide_gap",gapDecision(job,gap,"resolved").put("model","Second model"),auto);
+            var closed=call("list_gaps",Map.of("id",job,"status","resolved")).get(0);
+            assertEquals(item.get("importReview"),closed.get("importReview"));
+            assertEquals("Second model",closed.at("/decisionReview/model").asText());
+            rawCall("import_gap",args,true);
+            assertEquals(1,call("list_gaps",Map.of("id",job)).size());
+        }
+    }
+
+    @Test void modelGapReviewStaysPendingAcrossToggleAndOwnerCanSupersedeIt()throws Exception{
+        long job=create(),gap=openGap(job),second=openGap(job);
+        var args=gapDecision(job,gap,"moved");
+        long pending=propose("decide_gap",args);
+        long other=propose("decide_gap",gapDecision(job,second,"resolved"));
+        panel.permissions(1,panel.permissionRevision(1),allBoardActions(),true);
+        assertEquals("pending",panel.request(pending).get("state"));
+        assertTrue(rawCall("decide_gap",args.deepCopy().put("decision","accepted"),true).asText().contains("#"+pending));
+        assertEquals(1,call("list_jobs",Map.of()).size());
+        assertEquals(2,call("list_gaps",Map.of("status","open")).size());
+        panel.gapAction(mapper.valueToTree(Map.of("projectId",1,"revision",state.revision(),"id",job,"action","decide_gap",
+            "gapId",gap,"decision","resolved","reason","Owner verified","evidence","checked.csv")));
+        assertEquals("rejected",panel.request(pending).get("state"));
+        assertEquals("pending",panel.request(other).get("state"));
+        assertEquals(409,browser("requests/"+pending+"/approve"));
+        assertEquals(200,browser("requests/"+other+"/reject"));
+        assertEquals("rejected",panel.request(other).get("state"));
+        assertEquals(1,call("list_jobs",Map.of()).size());
+        var owner=call("list_gaps",Map.of("status","resolved")).get(0);
+        assertEquals("Owner",owner.path("decidedBy").asText());
+        assertEquals("checked.csv",owner.path("decisionEvidence").asText());
+        assertFalse(owner.has("decisionReview"));
+        assertEquals(second,call("list_gaps",Map.of("status","open")).at("/0/id").asLong());
+    }
+
+    @Test void gapProposalsFailClosedOnStaleNotesPlansAndArchiveTransitions()throws Exception{
+        long job=create();
+        apply("add_job_note",Map.of("id",job,"kind","discovery","text","GAP: rows"));
+        var args=gapRequest(job).put("sourceNote",call("list_jobs",Map.of()).at("/0/notes/0/id").asText());
+        long pending=propose("import_gap",args);
+        rawCall("import_gap",args,true);
+        long done=propose("update_job_status",doneRequest(job));
+        assertEquals(409,browser("requests/"+done+"/approve"));
+        assertEquals(200,browser("requests/"+done+"/reject"));
+        undo();
+        assertEquals(409,browser("requests/"+pending+"/approve"));
+        assertEquals(200,browser("requests/"+pending+"/reject"));
+        rawCall("import_gap",args,true);
+        assertTrue(call("list_gaps",Map.of()).isEmpty());
+        long gap=openGap(job);
+        var move=gapDecision(job,gap,"moved");
+        long request=propose("decide_gap",move);
+        apply("edit_job",Map.of("id",job,"plan","Changed scope","planRevision",activity(job).path("planRevision").asLong()));
+        assertEquals(409,browser("requests/"+request+"/approve"));
+        assertEquals(1,call("list_jobs",Map.of()).size());
+        panel.ownerAction(1,job,state.revision(),"archive_job",mapper.createObjectNode());
+        assertEquals("rejected",panel.request(request).get("state"));
+        panel.permissions(1,panel.permissionRevision(1),List.of(),true);
+        gapReceipt("decide_gap",gapDecision(job,gap,"accepted"),true);
+        assertTrue(activity(job).path("archived").asBoolean());
+        assertFalse(allowed(1,job));
+        rawCall("update_job_status",Map.of("id",job,"projectId",1,"status","inprogress"),true);
+    }
+
+    @Test void gapInputsCannotChangeJobOrPermissionsOrChooseAnotherProject()throws Exception{
+        long job=create(),gap=openGap(job),otherJob=create();
+        var args=gapDecision(job,gap,"moved");
+        assertTrue(Collections.disjoint(allBoardActions(),GapService.AUTO_ACTIONS));
+        for(String op:GapService.AUTO_ACTIONS)
+            assertThrows(IllegalArgumentException.class,()->panel.permissions(1,panel.permissionRevision(1),List.of(op)));
+        panel.permissions(1,panel.permissionRevision(1),List.of(),true);
+        panel.switchTo(1L,null,"Other");
+        long other=state.active(),foreign=create(),foreignGap=openGap(foreign);
+        long before=state.revision();
+        for(String key:List.of("projectId","id","gapId","decision","model","reason","evidence")){
+            var incomplete=args.deepCopy();incomplete.remove(key);
+            rawCall("decide_gap",incomplete,true);
+            rawCall("decide_gap",args.deepCopy().put(key,"  "),true);
+        }
+        for(String key:List.of("status","title","plan","actor","mode","linkedJobId","session","result"))
+            rawCall("decide_gap",args.deepCopy().put(key,"inprogress"),true);
+        rawCall("decide_gap",args.deepCopy().put("decision","weights"),true);
+        rawCall("decide_gap",args.deepCopy().put("evidence","x".repeat(4001)),true);
+        rawCall("decide_gap",args.deepCopy().put("model","fake\nOwner"),true);
+        rawCall("decide_gap",args.deepCopy().put("id",otherJob),true);
+        rawCall("decide_gap",args.deepCopy().put("projectId",other),true);
+        rawCall("decide_gap",args.deepCopy().put("gapId",foreignGap),true);
+        rawCall("import_gap",gapRequest(job).put("sourceNote","404"),true);
+        rawCall("gap_weights",Map.of("projectId",1),true);
+        assertThrows(IllegalArgumentException.class,()->panel.propose("decide_gap",args,"MCP · unknown client"));
+        assertEquals(before,state.revision());
+        var result=call("decide_gap",args);
+        assertEquals("approved",result.path("status").asText());
+        assertEquals(1,result.path("projectId").asLong());
+        assertEquals(3,call("list_jobs",Map.of("projectId",1)).size());
+        assertEquals(other,state.active());
+        assertEquals(1,call("list_jobs",Map.of()).size());
+        long request=propose("decide_gap",gapDecision(foreign,foreignGap,"dropped").put("projectId",other));
+        assertEquals(409,browser("requests/"+request+"/approve?projectId=1"));
+        assertEquals(200,browser("requests/"+request+"/approve?projectId="+other));
+        assertEquals(1,call("list_gaps",Map.of("status","dropped")).size());
+    }
+
+    @Test void simultaneousGapConversionsCreateOnlyOneLinkedJob()throws Exception{
+        long job=create(),gap=openGap(job);
+        panel.permissions(1,panel.permissionRevision(1),List.of(),true);
+        var args=gapDecision(job,gap,"moved");
+        var ready=new CyclicBarrier(2);
+        try(var pool=Executors.newFixedThreadPool(2)){
+            Callable<Boolean> task=()->{
+                ready.await(5,TimeUnit.SECONDS);
+                try{return panel.propose("decide_gap",args,"Test · 1234abcd").containsKey("linkedJobId");}
+                catch(IllegalArgumentException stale){assertTrue(stale.getMessage().contains("already decided"));return false;}
+            };
+            var first=pool.submit(task);var second=pool.submit(task);
+            assertNotEquals(first.get(15,TimeUnit.SECONDS),second.get(15,TimeUnit.SECONDS));
+        }
+        assertEquals(2,call("list_jobs",Map.of()).size());
+        assertEquals(1,call("list_gaps",Map.of("status","moved")).size());
+        assertEquals(1,db.queryForObject("select count(*) from panel_requests where operation='decide_gap'",Integer.class));
+        assertEquals(0,db.queryForObject("select count(*) from panel_execution",Integer.class));
+    }
+
+    @Test void modelGapToolsRequireEvidenceAndRespectFeatureFlag()throws Exception{
+        long job=create(),gap=openGap(job);
+        var args=gapDecision(job,gap,"resolved");
+        long request=propose("decide_gap",args);
+        try{
+            for(boolean enabled:List.of(true,false)){
+                gaps.enabled=enabled;
+                var response=mvc.perform(post("/mcp").header("Mcp-Session-Id",session).contentType("application/json")
+                    .content("{\"method\":\"tools/list\",\"id\":1}")).andReturn().getResponse();
+                var tools=mapper.readTree(response.getContentAsByteArray()).at("/result/tools");
+                var found=new HashSet<String>();
+                for(var tool:tools)if(GapService.AUTO_ACTIONS.contains(tool.get("name").asText())){
+                    String name=tool.get("name").asText();found.add(name);
+                    assertTrue(tool.get("description").asText().contains("Auto off"));
+                    assertFalse(tool.at("/inputSchema/additionalProperties").asBoolean(true));
+                    var required=new HashSet<String>();tool.at("/inputSchema/required").forEach(k->required.add(k.asText()));
+                    assertTrue(required.containsAll(Set.of("projectId","id","model","reason","evidence")));
+                    assertTrue(name.equals("decide_gap")?required.containsAll(Set.of("gapId","decision")):required.contains("sourceNote"));
+                }
+                assertEquals(enabled?GapService.AUTO_ACTIONS:Set.of(),found);
+            }
+            assertEquals(409,browser("requests/"+request+"/approve"));
+            rawCall("decide_gap",args,true);
+            rawCall("import_gap",gapRequest(job).put("sourceNote","1"),true);
+        }finally{gaps.enabled=true;}
+        assertEquals(1,call("list_gaps",Map.of("status","open")).size());
+        assertEquals(200,browser("requests/"+request+"/approve"));
     }
 
     @Test void doneRequiresCoverageForEachBlocker() throws Exception {

@@ -1,14 +1,14 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { mkdir, readFile, writeFile, rename, rm, stat } from 'node:fs/promises'
+import { link, mkdir, readFile, writeFile, rename, rm, stat } from 'node:fs/promises'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const digest = s => createHash('sha256').update(s).digest('hex').slice(0,16)
 const stateDir = join(homedir(),'.xray-panel','sessions')
 export function classify(name) {
   const tool = name.toLowerCase()
-  if (/^(?:mcp__xray[-_]panel__|xray_panel_)(?:list_gaps|add_gap|set_job_progress|get_job_activity|report_job_activity)$/.test(tool)) return 'panel'
+  if (/^(?:mcp__xray[-_]panel__|xray_panel_)(?:list_gaps|add_gap|decide_gap|import_gap|set_job_progress|get_job_activity|report_job_activity)$/.test(tool)) return 'panel'
   if (/^(?:mcp__xray[-_]panel__|xray_panel_)(?:get_events|list_projects|list_jobs|list_ideas|get_request|get_governance|check_execution|add_idea|create_job|edit_job|update_job_status|add_job_note|add_blocker|add_workaround|update_workaround|resolve_blocker|delete_job|create_project)$/.test(tool)) return 'panel'
   if (/^(read|glob|grep|list|read_file|question)$/.test(tool)) return 'read'
   if (/^(edit|write|multiedit|patch|apply_patch|notebookedit)$/.test(tool)) return 'edit'
@@ -17,15 +17,22 @@ export function classify(name) {
   return 'other'
 }
 class ExpiredConnection extends Error {}
+class PanelUnreachable extends Error {
+  constructor(){super('X-Ray: cannot reach the panel server. Start X-Ray or check the connection, then retry.')}
+}
+class InvalidScope extends Error {
+  constructor(){super('X-Ray: invalid project or job. Check both projectId and jobId.')}
+}
 async function send(method,params,connection) {
   const res=await fetch('http://127.0.0.1:8090/mcp',{method:'POST',redirect:'error',
     headers:{'Content-Type':'application/json','Accept':'application/json, text/event-stream',
       ...(connection?{'Mcp-Session-Id':connection}:{})},
     signal:AbortSignal.timeout(1800),
-    body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})
+    body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})}).catch(()=>{throw new PanelUnreachable()})
   if(res.status===404 && connection)throw new ExpiredConnection('MCP session expired')
   if(!res.ok) throw Error('Panel unavailable')
   const {result}=await res.json()
+  if(result?.isError && result.content?.[0]?.text==='Error: Unknown project. Use list_projects.')throw new InvalidScope()
   if(!result || result.isError) throw Error('Panel refused check')
   if(method==='initialize') {
     const token=res.headers.get('Mcp-Session-Id')
@@ -171,10 +178,16 @@ async function load(file) {
   try{return JSON.parse(await readFile(file,'utf8'))}
   catch(e){if(e.code==='ENOENT') return {}; throw e}
 }
-async function save(file,state) {
+async function save(file,state,onlyIfAbsent=false) {
   const tmp=file+'.'+randomUUID()+'.tmp'
   try {
     await writeFile(tmp,JSON.stringify(state),{mode:0o600})
+    if(onlyIfAbsent){
+      // Publish complete JSON without replacing a simultaneous explicit choice.
+      try {await link(tmp,file)} catch(error){if(error.code!=='EEXIST')throw error}
+      await rm(tmp,{force:true})
+      return
+    }
     // Windows may briefly lock a just-read choice or cursor. Keep the old
     // file intact until the replacement succeeds; never delete it to retry.
     for(let retry=0;;retry++){
@@ -196,13 +209,14 @@ function choicePath(dir,harness,id) {
 }
 export async function chooseProject(harness,id,target,{dir=stateDir,rpc=call}={}) {
   const file=choicePath(dir,harness,id)
-  let matches
+  let matches,unreachable=false
   try {
     const projects=target===null?[]:await rpc('list_projects',{})
     matches=projects.filter(p=>typeof target==='string'
       ? p.name?.toLowerCase()===target.trim().toLowerCase() : p.id===target)
   } catch(error) {
     if(harness==='opencode')throw error
+    unreachable=error instanceof PanelUnreachable
   }
   await mkdir(dir,{recursive:true,mode:0o700})
   const projectId=matches?.length===1?matches[0].id:null
@@ -210,7 +224,7 @@ export async function chooseProject(harness,id,target,{dir=stateDir,rpc=call}={}
   // never a prompt, name or server error. A failed switch clears the old choice.
   const choice={projectId}
   if(projectId===null && harness!=='opencode'){
-    if(!matches)choice.rejected='unavailable'
+    if(!matches)choice.rejected=unreachable?'unreachable':'unavailable'
     else if(target===null)choice.rejected='invalid'
     else if(matches.length)choice.rejected='ambiguous'
     else choice.rejected=Number.isSafeInteger(target)?target:'name'
@@ -223,10 +237,24 @@ function rejectionReason(rejected){
   if(rejected==='name')return 'Project name not found. Check the name or use its ID. '
   if(rejected==='ambiguous')return 'Ambiguous project name. Use its numeric ID. '
   if(rejected==='invalid')return 'Invalid or ambiguous selection. Specify one project. '
+  if(rejected==='unreachable')return 'Cannot reach the panel server. Start X-Ray and repeat the project selection. '
   if(rejected==='unavailable')return 'Could not verify the project. Retry selection when the panel is available. '
   return ''
 }
-export async function inspect(harness,id,tool,{dir=stateDir,rpc=call,projectId:project,jobId,track=false}={}) {
+async function sessionChoice(dir,harness,id,launchParent,rpc){
+  const file=choicePath(dir,harness,id)
+  const current=await load(file)
+  if(harness!=='claude' || !launchParent || Object.hasOwn(current,'projectId') || current.rejected)return current
+  const parent=await launchParent()
+  if(!parent)return current
+  const {projectId,rejected}=await load(choicePath(dir,'claude',parent))
+  if(rejected || !Number.isSafeInteger(projectId) || projectId<1)return current
+  // Copy only an existing project. Check the child's own job and policy below.
+  const projects=await rpc('list_projects',{})
+  if(projects.some(p=>p.id===projectId))await save(file,{projectId},true)
+  return load(file)
+}
+export async function inspect(harness,id,tool,{dir=stateDir,rpc=call,projectId:project,jobId,track=false,launchParent}={}) {
   const action=tool?classify(tool):'context'
   if(action==='panel') return {allowed:true,context:''}
   if(!id || !['codex','opencode','claude'].includes(harness)) return {allowed:false,context:'Missing X-Ray session ID'}
@@ -236,14 +264,14 @@ export async function inspect(harness,id,tool,{dir=stateDir,rpc=call,projectId:p
   let state={},locked=false
   try {
     await mkdir(dir,{recursive:true,mode:0o700})
-    const {projectId:choice,rejected}=await load(choicePath(dir,harness,id))
+    const {projectId:choice,rejected}=await sessionChoice(dir,harness,id,launchParent,rpc)
     if(choice && project!==undefined && project!==choice)
       return {allowed:false,context:`X-Ray project #${choice} selected. Confirm a project switch with the user first.`}
     let check
     if(!rejected && (project!==undefined || jobId!==undefined)) {
-      if(!Number.isSafeInteger(project)||!Number.isSafeInteger(jobId))throw Error('Incomplete job')
+      if(!Number.isSafeInteger(project)||project<1||!Number.isSafeInteger(jobId)||jobId<1)throw new InvalidScope()
       check=await rpc('check_execution',{projectId:project,jobId,action:tool?action:'other'})
-      if(check.projectId!==project||check.jobId!==jobId)throw Error('Wrong job')
+      if(check.projectId!==project||check.jobId!==jobId)throw new InvalidScope()
     } else {
       const projectId=choice
       if(!Number.isSafeInteger(projectId))return {
@@ -307,7 +335,10 @@ export async function inspect(harness,id,tool,{dir=stateDir,rpc=call,projectId:p
       await save(file,{cursors:state.cursors,policy,recent})
       return {allowed,failure,context:parts.join('\n')}
     } finally {if(locked) await rm(lock,{recursive:true,force:true})}
-  } catch {
-    return {allowed:action==='context'||(action==='read' && project===undefined && jobId===undefined),context:'X-Ray unavailable or invalid job. Check the panel.'}
+  } catch(error) {
+    // Only these fixed messages are safe to show. Never echo transport or server errors.
+    const context=error instanceof PanelUnreachable || error instanceof InvalidScope ? error.message :
+      'X-Ray check unavailable. Could not verify the panel response or local session. Retry the check.'
+    return {allowed:action==='context'||(action==='read' && project===undefined && jobId===undefined),context}
   }
 }

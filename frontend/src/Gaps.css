@@ -11,7 +11,7 @@
 .done-progress-counts .has-gaps{color:#f9c784}
 .done-progress summary{cursor:pointer;color:#98e2c4;margin-top:4px}
 .done-progress p{margin:6px 0 0}
-.gap-view{width:min(760px,94vw);box-sizing:border-box;max-height:85vh;overflow:auto;white-space:normal;overflow-wrap:anywhere;background:#101927;color:#deedff;border:1px solid #435574;border-radius:16px;padding:18px;text-align:left}
+.gap-view{width:min(760px,94%);box-sizing:border-box;max-height:calc(85dvh / var(--panel-zoom));overflow:auto;white-space:normal;overflow-wrap:anywhere;background:#101927;color:#deedff;border:1px solid #435574;border-radius:16px;padding:18px;text-align:left}
 .gap-view::backdrop{background:#050918c9}
 .gap-view input,.gap-view select{background:#0b1220;color:inherit;min-width:0;max-width:100%;padding:8px;border:1px solid #40516e;border-radius:9px}
 .gap-view .actions,.gap-view details{margin-top:12px}

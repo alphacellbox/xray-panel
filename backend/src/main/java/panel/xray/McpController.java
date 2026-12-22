@@ -92,12 +92,12 @@ public class McpController {
     private ObjectNode tool(ArrayNode arr, String name, String desc, String propsJson, String... required) {
         ObjectNode t = arr.addObject();
         t.put("name", name);
-        t.put("description", java.util.Set.of(JobActivity.REPORT,"get_job_activity","list_gaps","get_governance","check_execution","get_events","list_jobs","get_request","list_projects","list_ideas").contains(name)
+        t.put("description", GapService.AUTO_ACTIONS.contains(name) || java.util.Set.of(JobActivity.REPORT,"get_job_activity","list_gaps","get_governance","check_execution","get_events","list_jobs","get_request","list_projects","list_ideas").contains(name)
             ?desc:desc+" Project permissions may apply this immediately (approved). Otherwise wait for owner approval. Never report pending as applied.");
         try {
             ObjectNode schema = t.putObject("inputSchema");
             schema.put("type", "object");
-            if(name.equals(JobActivity.REPORT))schema.put("additionalProperties",false);
+            if(name.equals(JobActivity.REPORT) || GapService.AUTO_ACTIONS.contains(name))schema.put("additionalProperties",false);
             schema.set("properties", om.readTree(propsJson));
             if(projectScoped(name)){
                 ((ObjectNode)schema.get("properties")).putObject("projectId").put("type","integer").put("minimum",1)
@@ -135,10 +135,23 @@ public class McpController {
              "reportedAt":{"type":"string","format":"date-time"},"action":{"type":"string","enum":["read","command","edit","delegate","other"]}}
             ""","id","revision","eventId","kind");
         if(panel.gapsEnabled()){
-            tool(a,"list_gaps","List project gaps, optionally filtered by job id and status. Only the owner may decide_gap in the dashboard.","""
-                {"id":{"type":"integer"},"status":{"type":"string","enum":["open","closed","all","accepted","dropped","moved"]}}
+            tool(a,"list_gaps","List project gaps, including decisions and evidence. Filter by job id and status. Use decide_gap on one open gap.","""
+                {"id":{"type":"integer"},"status":{"type":"string","enum":["open","closed","all","resolved","accepted","dropped","moved"]}}
                 """);
-            tool(a,"add_gap","Record a specific coverage gap immediately. Give a file path or URL for evidence and measured units if known.","""
+            String fields="""
+                {"id":{"type":"integer","minimum":1,"description":"Source job ID"},
+                 "model":{"type":"string","minLength":1,"maxLength":160,"description":"Your model name as reported; the client connection is recorded separately"},
+                 "reason":{"type":"string","minLength":1,"maxLength":4000,"description":"Public, single-line reason for this action"},
+                 "evidence":{"type":"string","minLength":1,"maxLength":4000,"description":"Public, single-line verification result or supporting reference. No secrets."},
+                """;
+            String review=" Auto on applies immediately. Auto off requires owner review even with Full. Never resubmit pending requests. Check get_request with requestId.";
+            tool(a,"decide_gap","Resolve a verified fix (resolved), accept remaining risk (accepted), drop an inapplicable gap (dropped), or create one linked Planned job (moved). Use linkedJobId from the approved receipt to request Inprogress separately when authorized."+review,fields+"""
+                "gapId":{"type":"integer","minimum":1},"decision":{"type":"string","enum":["resolved","accepted","dropped","moved"]}}
+                ""","id","gapId","decision","reason","evidence","model");
+            tool(a,"import_gap","Import one existing GAP: note as a medium/other open gap, preserving the note. Use the string note ID from list_jobs. The approved receipt includes gapId."+review,fields+"""
+                "sourceNote":{"type":"string","minLength":1,"maxLength":4000}}
+                ""","id","sourceNote","reason","evidence","model");
+            tool(a,"add_gap","Record a specific coverage gap immediately. Give a file path or URL for evidence and measured units if known. Use gapId from the approved receipt or get_request in gap lists. requestId identifies the request.","""
                 {"id":{"type":"integer"},"text":{"type":"string"},"reason":{"type":"string","enum":["needs login","out of scope","tool failed","not enough time","other"]},"importance":{"type":"string","enum":["low","medium","high"]},"evidence":{"type":"string"},"measured":{"type":"string"}}
                 ""","id","text","reason","importance","evidence");
             tool(a,"set_job_progress",GapService.RULE,"""
@@ -160,8 +173,11 @@ public class McpController {
         tool(a,"delete_idea","Move an active or archived idea to Deleted. Only when explicitly requested. Owner can undo.",ideaId,"id");
         tool(a,"add_idea","Propose a standalone idea for a project. Never create a job for an idea.",
             "{\"text\":{\"type\":\"string\",\"maxLength\":500}}","text");
-        tool(a, "list_jobs", "List jobs in the X-Ray panel, newest first. Use status backlog for parked jobs.",
-                "{\"status\":" + st + "}");
+        tool(a,"list_jobs","List jobs newest first. Use compact=true for id, title, status, updatedAt, progress and openBlockers. Use get_job_activity for one full plan. Full rows remain the default. For another page pass the last id as before. Use status backlog for parked jobs.","""
+            {"status":%s,"compact":{"type":"boolean","default":false},
+             "limit":{"type":"integer","minimum":1,"maximum":500,"description":"Maximum matching jobs; omit for all"},
+             "before":{"type":"integer","minimum":1,"description":"Only job IDs below this ID (exclusive)"}}
+            """.formatted(st));
         tool(a, "create_job", "Save a requested job. Default status is planned. Request inprogress explicitly to start work. Backlog parks it outside the workflow.",
                 "{\"title\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"},\"status\":" + st + "}",
                 "title", "plan");
@@ -169,7 +185,7 @@ public class McpController {
                 "{\"id\":{\"type\":\"integer\"},\"status\":" + st + "}", "id", "status");
         tool(a, "delete_job", "Remove a job with undo history. Only call when the user explicitly tells you to delete that job.",
                 "{\"id\":{\"type\":\"integer\"}}", "id");
-        tool(a, "edit_job", "Change a requested title or plan with the planRevision from get_job_activity or list_jobs → activity. Refresh on conflict. Directly edit Planned jobs without starting them. Status stays unchanged and prior execution approval is revoked. Legacy edits without a revision require owner review.",
+        tool(a, "edit_job", "Change a requested title or plan with the planRevision from get_job_activity or list_jobs → activity. Refresh on conflict. Status stays unchanged. With Auto on, a changed plan keeps an approved running job authorized. Other edits revoke approval. Check execution before continuing. Edits never start jobs. Missing revisions require owner review.",
                 "{\"id\":{\"type\":\"integer\"},\"title\":{\"type\":\"string\"},\"plan\":{\"type\":\"string\"},\"planRevision\":{\"type\":\"integer\",\"minimum\":0}}", "id","planRevision");
         String outcome="{\"type\":\"string\",\"enum\":[\"failed\",\"partial\",\"successful\"]}";
         String job="{\"id\":{\"type\":\"integer\"},";
@@ -184,7 +200,7 @@ public class McpController {
             job+"\"blockerId\":"+str+",\"resolution\":"+str+"}","id","blockerId","resolution");
         tool(a,"add_job_note","Record a job note. Workarounds require blockerId and outcome.",
             job+"\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"discovery\"]},\"text\":"+str+",\"blockerId\":"+str+",\"outcome\":"+outcome+"}","id","kind","text");
-        tool(a,"get_request","Check whether a change was approved, rejected or is still pending.",
+        tool(a,"get_request","Check whether a change was approved, rejected or is still pending. An approved add_gap returns gapId. An approved gap conversion returns the source jobId and the new Planned linkedJobId.",
             "{\"id\":{\"type\":\"integer\"}}","id");
         return r;
     }
@@ -208,7 +224,6 @@ public class McpController {
                 }
                 case "list_gaps" -> panel.listGaps(project,a);
                 case "get_job_activity" -> panel.activity(project,PanelService.number(a,"id"),a.has("before")?PanelService.number(a,"before"):null,false);
-                case "decide_gap" -> throw new IllegalArgumentException("Owner only: use Open gaps in the dashboard");
                 case "check_execution" -> governance.check(PanelService.number(a,"projectId"),
                     PanelService.number(a,"jobId"),a.path("action").asText());
                 case "list_projects" -> panel.projects();
@@ -222,11 +237,12 @@ public class McpController {
                     if(a.has("archived")&&!a.get("archived").isBoolean())throw new IllegalArgumentException("Expected archived boolean");
                     yield panel.ideas(project,a.path("archived").asBoolean()?"archived":"active");
                 }
-                case "list_jobs" -> panel.listJobs(project,a.hasNonNull("status")?Job.Status.parse(a.get("status").asText()):null);
+                case "list_jobs" -> panel.listJobs(project,a);
                 case "get_request" -> panel.request(PanelService.number(a,"id"));
                 default -> panel.propose(name,a,actor);
             };
-            return content(om.writerWithDefaultPrettyPrinter().writeValueAsString(out), false);
+            var writer=name.equals("list_jobs") && a.path("compact").asBoolean() ? om.writer() : om.writerWithDefaultPrettyPrinter();
+            return content(writer.writeValueAsString(out),false);
         } catch (IllegalArgumentException e) {
             return content("Error: " + e.getMessage(), true);
         } catch (Exception e) {

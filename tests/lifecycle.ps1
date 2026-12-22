@@ -4,8 +4,13 @@ $root=Split-Path -Parent $PSScriptRoot
 function Assert-PanelCase($ok,$message) {if(!$ok){throw $message}}
 $jar=Join-Path $root '.runtime\panel.jar'
 $vite=Join-Path $root 'frontend\node_modules\vite\bin\vite.js'
+$dashboard=Join-Path $root 'frontend\serve.mjs'
 Assert-PanelCase (Test-PanelOwner $root 8090 'java.exe' ('java -jar "'+$jar+'"')) 'Expected panel Java'
 Assert-PanelCase (Test-PanelOwner $root 5173 'node.exe' ('node "'+$vite+'" --port 5173')) 'Expected panel Vite'
+Assert-PanelCase (Test-PanelOwner $root 5173 'node.exe' ('"C:\Program Files\nodejs\node.exe" "'+$dashboard+'"')) 'Built dashboard'
+Assert-PanelCase (!(Test-PanelOwner $root 5173 'node.exe' ('node "'+$dashboard+'.old"'))) 'Lookalike dashboard'
+Assert-PanelCase (!(Test-PanelOwner $root 5173 'node.exe' ('node other.mjs "'+$dashboard+'"'))) 'Dashboard is only an argument'
+Assert-PanelCase (!(Test-PanelOwner $root 5173 'node.exe' 'node C:\other\frontend\serve.mjs')) 'Foreign dashboard'
 Assert-PanelCase (!(Test-PanelOwner $root 8090 'java.exe' 'java -jar other.jar')) 'Foreign jar'
 Assert-PanelCase (!(Test-PanelOwner $root 5173 'node.exe' 'node C:\other\vite.js')) 'Foreign frontend'
 Assert-PanelCase (!(Test-PanelOwner $root 8090 'java.exe' '')) 'Missing command'
@@ -15,4 +20,6 @@ function Invoke-RestMethod { [pscustomobject]@{app='another-app'} }
 function Invoke-WebRequest { [pscustomobject]@{StatusCode=200;Content='<html>other</html>'} }
 Assert-PanelCase (!(Test-PanelReady $root 8090)) 'Unrelated HTTP server'
 Assert-PanelCase (!(Test-PanelReady $root 5173)) 'Unrelated site'
-Write-Output '8 launcher checks passed'
+function Invoke-WebRequest { [pscustomobject]@{StatusCode=200;Headers=@{'X-XRay-Panel'='dashboard'};Content='<div id="root"></div>'} }
+Assert-PanelCase (Test-PanelReady $root 5173) 'Production dashboard readiness'
+Write-Output '13 launcher checks passed'

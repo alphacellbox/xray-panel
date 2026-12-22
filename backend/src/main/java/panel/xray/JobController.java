@@ -29,6 +29,16 @@ public class JobController {
     }
     @GetMapping("/projects")
     public Map<String,Object> projects(){return panel.projectChoices();}
+    @GetMapping("/overview")
+    public ResponseEntity<?> overview(){
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(panel.overview());
+    }
+    @PostMapping("/overview")
+    public void manageOverview(@RequestBody com.fasterxml.jackson.databind.JsonNode input,
+            @RequestHeader("Origin") String origin,@RequestHeader("X-Panel-Action") String header){
+        browser(origin,header);
+        panel.manageOverview(input);
+    }
     @GetMapping("/board")
     public ResponseEntity<Map<String,Object>> board(@RequestParam(required=false) Long since,@RequestParam(required=false) Long projectId){
         var result=panel.board(since,projectId);

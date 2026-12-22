@@ -1,6 +1,19 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {createPanel, projectFromUrl, projectUrl} from '../frontend/src/panel.js'
+import {projectIcon} from '../frontend/src/projectIcon.js'
+
+test('tab icons use safe initials, a stable project color, and a fallback for symbol-only names',()=>{
+  const icon=(id,name)=>decodeURIComponent(projectIcon(id,name))
+  const color=svg=>svg.match(/hsl\([^)]+\)/)[0]
+  assert.match(icon(1,'X-Ray panel develop'),/>XR<\/text>/)
+  assert.match(icon(2,'Mobile'),/>M<\/text>/)
+  assert.match(icon(1,'Résumé 工作'),/>R工<\/text>/)
+  assert.match(icon(36,'🧪'),/>36<\/text>/)
+  assert.match(icon(3,'<One & "Two">'),/>OT<\/text>/)
+  assert.equal(color(icon(1,'Old name')),color(icon(1,'Renamed')))
+  assert.notEqual(color(icon(1,'Mobile')),color(icon(2,'Mobile')))
+})
 
 const board = {projectId:1, revision:1, jobs:[{id:1,plan:'Original'}]}
 const path = '/jobs/1/action'
@@ -236,4 +249,88 @@ test('project creation, restore and deletion follow only the returned destinatio
   }
   assert.equal(browser.entries.length,3)
   assert.deepEqual(browser.entries.map(projectFromUrl),[1,1,2])
+})
+
+test('Overview Done targets the source, refreshes the viewer and refuses stale or blocked cards',async()=>{
+  const posts=[]
+  let view
+  const panel=createPanel(async(url,method,input)=>{
+    if(method)return posts.push([url,input])
+    return {projectId:1,revision:12,projects:[{id:1},{id:2}]}
+  },v=>{view=v})
+  await panel.refresh()
+  const card={id:3,projectId:2,status:'inprogress',uncoveredBlockerIds:[]}
+  const done=(job,revision,viewer)=>panel.overviewAction(job,'update_job_status',{status:'done'},revision,viewer)
+  for(const overrides of [{archived:true},{projectId:5},{status:'done'},{uncoveredBlockerIds:['1']}]){
+    assert.equal(await done({...card,...overrides},12,1),false)
+  }
+  assert.equal(await done(card,11,1),false)
+  assert.equal(await done(card,12,2),false)
+  assert.equal(await panel.change('/jobs/3/action',{status:'done'},2),false)
+  assert.equal(await done(card,12,1),true)
+  assert.deepEqual(posts,[['/jobs/3/action',{projectId:2,action:'update_job_status',status:'done',revision:12}]])
+  assert.equal(view.board.projectId,1)
+})
+
+test('Overview routes ordinary actions and individual sends to the original job, and removal to the viewer',async()=>{
+  const posts=[]
+  const panel=createPanel(async(url,method,fields)=>{
+    if(method)return posts.push([url,fields])
+    return {projectId:1,revision:12,projects:[{id:1},{id:2}]}
+  },()=>{})
+  await panel.refresh()
+  const job={id:8,projectId:2,status:'inprogress'}
+  const act=(op,fields={})=>panel.overviewAction(job,op,fields,12,1)
+  for(const op of ['edit_job','move_job','resolve_blocker','update_workaround','archive_job','restore_job','purge_job']){
+    assert.equal(await act(op,{revision:5,action:'other',projectId:1}),true)
+    assert.deepEqual(posts.pop(),['/jobs/8/action',{projectId:2,action:op,revision:12}])
+  }
+  assert.equal(await act('send_to_overview'),true)
+  assert.equal(await act('remove_from_overview'),true)
+  assert.equal(await act('unknown'),false)
+  assert.equal(await panel.overviewAction(job,'edit_job',{},11,1),false)
+  assert.deepEqual(posts,[['/overview',{action:'send',id:8,revision:12,projectId:2}],
+    ['/overview',{action:'remove',id:8,sourceProjectId:2,revision:12,projectId:1}]])
+})
+
+test('a pending Overview save cannot write twice or change the project opened while waiting',async()=>{
+  const browser=tab(),posts=[]
+  let view,release
+  const panel=createPanel(async(url,method,fields)=>{
+    if(!method)return {projectId:projectFromUrl(new URL(url,home)) ?? 1,revision:8,projects:[{id:1},{id:2},{id:3}]}
+    posts.push([url,fields])
+    await new Promise(resolve=>{release=resolve})
+  },v=>{view=v},browser)
+  const job={projectId:2,id:7,status:'inprogress'}
+  const save=()=>panel.overviewAction(job,'edit_job',{plan:'Revised',planRevision:5},8,1)
+  await panel.refresh()
+  const first=save()
+  assert.equal(view.changing,true)
+  assert.equal(await save(),false)
+  await panel.open(3)
+  release()
+  assert.equal(await first,false)
+  assert.equal(await save(),false)
+  assert.equal(view.board.projectId,3)
+  assert.equal(view.changing,false)
+  assert.equal(projectFromUrl(browser.location.href),3)
+  assert.deepEqual(posts,[['/jobs/7/action',{action:'edit_job',projectId:2,plan:'Revised',planRevision:5,revision:8}]])
+})
+
+test('stale Overview edits refresh the viewer and require review without replaying the write',async()=>{
+  const writes=[]
+  let view
+  const panel=createPanel(async(url,method,fields)=>{
+    if(!method)return {projectId:1,revision:writes.length?10:9,projects:[{id:1},{id:2}]}
+    writes.push([url,fields])
+    throw Object.assign(Error('Changed'),{status:409})
+  },v=>{view=v})
+  await panel.refresh()
+  const edit=()=>panel.overviewAction({projectId:2,id:6},'edit_job',{plan:'Draft',planRevision:7},9,1)
+  assert.equal(await edit(),false)
+  assert.match(view.error,/Review the refreshed card/)
+  assert.equal(view.board.projectId,1)
+  assert.equal(view.board.revision,10)
+  assert.equal(await edit(),false)
+  assert.deepEqual(writes,[['/jobs/6/action',{action:'edit_job',projectId:2,plan:'Draft',planRevision:7,revision:9}]])
 })

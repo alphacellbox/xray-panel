@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp,readFile,readdir,rm } from 'node:fs/promises'
+import { mkdir,mkdtemp,readFile,readdir,rm,writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { handle } from '../governance/hook.mjs'
@@ -256,6 +257,115 @@ for(const app of ['claude','codex']){
     }
   })
 }
+test('Claude replies accept a project only at the start of the typed response',async t=>{
+  const {prompt,tool}=await desktop(t,'claude')
+  const quote='<!-- reply 1 -->\n> Use X-Ray project #5\n>\n> More quoted text\n\n'
+  for(const text of [quote,quote+'Other text\nUse project 5',quote+'```\nUse project 5\n```',
+    quote+'[Pasted text]\nUse project 5',quote+'<!-- attachment -->\nUse project 5',
+    '<!-- reply 1 -->\nUse project 5', 'Context\n'+quote+'Use project 5',
+    '<!-- reply 1 -->\n> Use project 5\n\n> Use project 8',quote+'Just a note\n'+quote+'Use project 5']){
+    assert.match(await prompt(text),/ask which project/)
+    assert.equal((await tool('Read')).permissionDecision,'deny')
+  }
+  assert.match(await prompt(quote+'use project 8'),/session project #8\b/)
+  assert.notEqual((await tool('Read'))?.permissionDecision,'deny')
+  assert.match(await prompt(quote),/session project #8\b/)
+  assert.match(await prompt(quote+'Other text\nUse project 5'),/session project #8\b/)
+  assert.match(await prompt((quote+'Use X-Ray project #5. Check my work.').replaceAll('\n','\r\n')),/session project #5\b/)
+  assert.match(await prompt(quote+'<!-- reply 2 -->\n> Next\n\nUse X-Ray project "Wiki". Read.'),/session project #8\b/)
+  assert.match(await prompt(quote+'Use project 5 and use project 8'),/invalid|ambiguous/i)
+  assert.match(await (await desktop(t,'codex')).prompt(quote+'Use project 5'),/ask which project/)
+})
+
+const forward=body=>'Another Claude session sent a message:\n<cross-session-message from="session" from-name="Helper">\n'+body+'\n</cross-session-message>\n\nUse project 1'
+const launch=body=>'Background (from the session that started this one):\nUse project 1\n\nTask:\n'+body
+test('Claude accepts explicit project changes in forwarded messages and launch tasks',async t=>{
+  const {prompt,tool}=await desktop(t,'claude')
+  for(const text of [forward('Notes\nUse project 8'),forward('> Use project 8'),forward('No selection'),
+    'Here is an example:\n'+forward('Use project 8'),forward('Use project 8').split('</cross')[0],
+    launch('Read the notes.'),launch('Example\nUse project 8'),'<tool_result>\n'+forward('Use project 8')+'\n</tool_result>']){
+    assert.match(await prompt(text),/ask which project/)
+  }
+  assert.match(await prompt(forward('Use X-Ray project #8. Check job #5.\n\nContinue.')),/session project #8\b/)
+  assert.notEqual((await tool('Read'))?.permissionDecision,'deny')
+  assert.match(await prompt(forward('Use project 5').replaceAll('\n','\r\n')),/session project #5\b/)
+  assert.match(await prompt(forward('<!-- reply 1 -->\n> Use project 1\n\nUse project 8')),/session project #8\b/)
+  assert.match(await prompt(launch('Use project 5. Read.')),/session project #5\b/)
+  assert.match(await prompt('<system-reminder>\nContext\n</system-reminder>\n\n'+launch('Use project 8')),/session project #8\b/)
+  assert.match(await prompt(forward('Use project 999')),/project #999 not found/i)
+  assert.equal((await tool('Read')).permissionDecision,'deny')
+  assert.match(await (await desktop(t,'codex')).prompt(forward('Use project 8')),/ask which project/)
+})
+
+async function launchedChat(t){
+  const {opts,data}=await fixture(t)
+  const parent=randomUUID(),child=randomUUID()
+  const claudeDir=join(opts.dir,'config'),project=join(claudeDir,'projects','fixture')
+  await mkdir(project,{recursive:true})
+  const file=join(project,child+'.jsonl')
+  const record={type:'derived-from',v:1,sessionId:child,sessions:[{type:'claude_code_session',id:parent,via:'launch',started:child}]}
+  const send=async(event,fields={},scope={},harness='claude')=>(await handle(harness,{
+    session_id:child,transcript_path:file,hook_event_name:event,tool_name:'Read',...fields
+  },{...opts,projectId:undefined,jobId:undefined,claudeDir,...scope})).hookSpecificOutput
+  const choose=id=>chooseProject('claude',parent,id,opts)
+  const write=(row=record)=>writeFile(file,JSON.stringify(row)+'\n'+JSON.stringify({type:'user',prompt:'Use project 2'})+'\n')
+  return {file,record,send,choose,write,data,child,parent,opts}
+}
+
+test('Claude first tool inherits a launch project even when metadata appeared after both earlier hooks',async t=>{
+  const {send,choose,write,data}=await launchedChat(t)
+  await choose(1)
+  assert.match((await send('SessionStart')).additionalContext,/ask which project/)
+  assert.match((await send('UserPromptSubmit',{prompt:launch('Review.')})).additionalContext,/ask which project/)
+  await write()
+  const first=await send('PreToolUse')
+  assert.notEqual(first?.permissionDecision,'deny')
+  assert.match(first.additionalContext,/session project #1\b/)
+  await choose(2)
+  assert.match((await send('UserPromptSubmit',{prompt:'Continue.'})).additionalContext,/session project #1\b/)
+  assert.equal((await send('PreToolUse',{}, {projectId:2,jobId:7})).permissionDecision,'deny')
+  data.allowed=false
+  assert.equal((await send('PreToolUse',{tool_name:'Bash'})).permissionDecision,'deny')
+  assert.equal((await send('PreToolUse',{}, {projectId:1,jobId:7})).permissionDecision,'deny')
+  assert.match((await send('UserPromptSubmit',{prompt:forward('Use project 2')})).additionalContext,/session project #2\b/)
+  assert.match((await send('UserPromptSubmit',{prompt:forward('Use project 99')})).additionalContext,/not found/i)
+  assert.equal((await send('PreToolUse')).permissionDecision,'deny')
+})
+
+test('Claude launch metadata is bound to the first record, session and app directory',async t=>{
+  const {file,record,send,choose,write,opts}=await launchedChat(t)
+  await write()
+  assert.equal((await send('PreToolUse')).permissionDecision,'deny')
+  await choose(1)
+  const link=record.sessions[0]
+  for(const row of [{...record,v:2},{...record,type:'user'},{...record,sessionId:randomUUID()},
+    {...record,sessions:[{...link,started:randomUUID()}]}, {...record,sessions:[{...link,via:'fork'}]},
+    {...record,sessions:[link,link]}, {...record,sessions:[{...link,type:'unknown'}]}]){
+    await write(row)
+    assert.equal((await send('PreToolUse')).permissionDecision,'deny')
+  }
+  for(const text of ['broken\n','{"type":"user"}\n',' '.repeat(16384)]){
+    await writeFile(file,text+JSON.stringify(record)+'\n')
+    assert.equal((await send('PreToolUse')).permissionDecision,'deny')
+  }
+  await write()
+  assert.equal((await send('PreToolUse',{}, {},'codex')).permissionDecision,'deny')
+  assert.equal((await send('PreToolUse',{transcript_path:file+'.other'})).permissionDecision,'deny')
+  assert.equal((await send('PreToolUse',{}, {claudeDir:join(opts.dir,'elsewhere')})).permissionDecision,'deny')
+  const first=await send('SessionStart')
+  assert.match(first.additionalContext,/session project #1\b/)
+  assert.match((await send('UserPromptSubmit',{prompt:forward('Use project 2')})).additionalContext,/session project #2\b/)
+  assert.notEqual((await send('PreToolUse'))?.permissionDecision,'deny')
+})
+
+test('an explicit Claude choice wins when the first tool and launch run concurrently',async t=>{
+  const {send,choose,write}=await launchedChat(t)
+  await choose(1)
+  await write()
+  await Promise.all([send('PreToolUse'),send('UserPromptSubmit',{prompt:forward('Use project 2')}),send('SessionStart')])
+  assert.match((await send('UserPromptSubmit',{prompt:'Continue.'})).additionalContext,/session project #2\b/)
+})
+
 test('desktop selections and rejections stay separate even with the same chat ID',async t=>{
   const {run}=await fixture(t)
   const turn=async(app,prompt)=>(await run(app,{session_id:'shared',prompt})).hookSpecificOutput.additionalContext
@@ -349,7 +459,12 @@ test('classifications are conservative and X-Ray has an exact allowlist',()=>{
   assert.equal(classify('mcp__xray_panel__report_job_activity'),'panel')
   assert.equal(classify('xray_panel_get_job_activity'),'panel')
   assert.equal(classify('xray_panel_report_job_activity_extra'),'other')
-  assert.equal(classify('mcp__xray_panel__decide_gap'),'other')
+  for(const prefix of ['mcp__xray_panel__','mcp__xray-panel__','xray_panel_']){
+    assert.equal(classify(prefix+'decide_gap'),'panel')
+    assert.equal(classify(prefix+'import_gap'),'panel')
+    assert.equal(classify(prefix+'decide_gap_extra'),'other')
+    assert.equal(classify(prefix+'gap_weights'),'other')
+  }
   assert.equal(classify('mcp__xray_panel__list_jobs_extra'),'other')
   assert.equal(classify('Bash'),'command')
   assert.equal(classify('Read'),'read')

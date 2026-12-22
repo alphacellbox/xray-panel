@@ -7,6 +7,23 @@ const estimate=n=>n==null?'Unmeasured':`${n}% estimate`
 const time=s=>new Date(s).toLocaleString()
 const gapLabel=g=>`#${g.id} · ${g.importance} · ${g.text} (${g.decision}${g.linkedJobId?' → job #'+g.linkedJobId:''})`
 
+function Review({review,actor,at,reason,evidence}){
+  return <>
+    {review && <small>Reported model: {review.model} · Request #{review.requestId} · {review.mode==='automatic'?'Auto mode':'Approved by owner'}</small>}
+    <small>{review ? `Client: ${review.client}` : actor} · {time(at)}</small>
+    {reason && <small>Reason: {reason}</small>}
+    {evidence && <small>Supporting evidence: {evidence}</small>}
+  </>
+}
+
+function GapSource({gap:g}){
+  return <>
+    <small>{[g.reason,g.evidence,g.measured].filter(Boolean).join(' · ')}</small>
+    <Review review={g.importReview} actor={g.createdBy} at={g.createdAt}
+      reason={g.importReview?.reason} evidence={g.importReview?.evidence}/>
+  </>
+}
+
 function averageLabel(average){
   if(average>0 && average<0.1)return '<0.1%'
   if(average>99.9 && average<100)return '>99.9%'
@@ -46,25 +63,33 @@ export function Progress({job,zoomed=false}){
     </summary>
     <p>{p.reason || 'No model estimate yet.'} {p.updatedAt && time(p.updatedAt)}</p>
     {p.percent!=null && <p>Model estimate: {p.percent}% · Penalty: {p.penalty} points</p>}
-    {gaps.map(g=><div key={g.id} className="entry">{gapLabel(g)}<small>{g.reason} · {g.evidence} {g.measured}</small>
-      <small>{g.createdBy} · {time(g.createdAt)}</small>{g.decisionReason && <small>{g.decisionReason} · {time(g.decidedAt)}</small>}</div>)}
+    {gaps.map(g=><div key={g.id} className="entry" data-gap={g.id}>{gapLabel(g)}
+      <GapSource gap={g}/>
+      {g.decisionReason && <><b>Decision · {g.decision}</b>
+        <Review review={g.decisionReview} actor={g.decidedBy} at={g.decidedAt} reason={g.decisionReason} evidence={g.decisionEvidence}/></>}
+    </div>)}
     <strong>Estimate history</strong>
     {p.history?.slice().reverse().map((h,i)=><div className="entry" key={i}>{estimate(h.previous)} → {estimate(h.estimate)} · {h.why}<small>{h.counted} · {time(h.updatedAt)} · {h.actor}</small></div>)}
   </details>
 }
 
-function GapDecision({gap,change,busy}){
+function GapDecision({gap,change,busy,pending}){
+  const [decision,setDecision]=useState('accepted')
   return <form className="gap-item" onSubmit={e=>{
     e.preventDefault()
     const data=new FormData(e.currentTarget)
-    change({action:'decide_gap',id:gap.jobId,gapId:gap.id,decision:data.get('decision'),reason:data.get('reason')})
+    change({action:'decide_gap',id:gap.jobId,gapId:gap.id,decision,reason:data.get('reason'),evidence:data.get('evidence') || undefined})
   }}>
     <b data-level={gap.importance}>#{gap.id} · {gap.importance} · Job #{gap.jobId}</b>
-    <p>{gap.text}</p><small>{gap.reason} · {gap.evidence} · {gap.measured}</small>
-    <small>{gap.createdBy} · {time(gap.createdAt)}</small>
+    <p>{gap.text}</p><GapSource gap={gap}/>
+    {pending && <p className="waiting">Saving your decision will reject pending request #{pending.id} for this gap.</p>}
+    {decision==='moved' && <p>Creates one linked Planned job. The AI can request Inprogress separately.</p>}
     <div className="actions">
-      <select name="decision" aria-label="Decision"><option value="accepted">Accept</option><option value="dropped">Drop</option><option value="moved">Turn into job</option></select>
+      <select name="decision" aria-label="Decision" value={decision} onChange={e=>setDecision(e.target.value)}>
+        <option value="accepted">Accept</option><option value="resolved">Resolve</option><option value="dropped">Drop</option><option value="moved">Turn into job</option>
+      </select>
       <input name="reason" aria-label="Decision reason" placeholder="Decision reason" required pattern=".*\S.*" maxLength={4000}/>
+      {decision==='resolved' && <input name="evidence" aria-label="Resolution evidence" placeholder="Resolution evidence" required pattern=".*\S.*" maxLength={4000}/>}
       <button disabled={busy}>Save decision</button>
     </div>
   </form>
@@ -77,6 +102,7 @@ export function GapView({board,change,busy}){
   const gaps=Object.values(board.progress).flatMap(p=>p.gaps).filter(g=>g.decision==='open')
     .sort((a,b)=>levels.indexOf(a.importance)-levels.indexOf(b.importance)||a.id-b.id)
   const jobs=[...board.jobs,...board.archived]
+  const pending=board.pending.filter(p=>p.projectId===board.projectId)
   const visible=gaps.filter(g=>(!level||g.importance===level)&&(!reason||g.reason===reason)&&(!job||String(g.jobId)===job))
   async function save(fields){
     setMessage('')
@@ -87,7 +113,8 @@ export function GapView({board,change,busy}){
     setMessage(ok?'Saved.':'Could not save. Review the refreshed board and try again.')
     if(ok && fields.action==='decide_gap'){setJob('');setReason('');setLevel('')}
   }
-  const imports=jobs.flatMap(j=>(j.notes||[]).filter(n=>n.id!=null && n.text?.startsWith('GAP:') && !board.progress[j.id]?.gaps.some(g=>g.sourceNote===String(n.id))).map(n=>({job:j.id,n})))
+  const imports=jobs.flatMap(j=>(j.notes||[]).filter(n=>n.id!=null && n.text?.startsWith('GAP:') && n.text.slice(4).trim() && !board.progress[j.id]?.gaps.some(g=>g.sourceNote===String(n.id)))
+    .map(n=>({job:j.id,n,request:pending.find(p=>p.operation==='import_gap' && p.args.id===j.id && p.args.sourceNote===String(n.id))})))
   return <>
     <button className="filter gap-filter" onClick={()=>dialog.current.showModal()}>Open gaps <b>{gaps.length}</b></button>
     <dialog className="gap-view" aria-label="Open gaps" ref={dialog}>
@@ -98,7 +125,8 @@ export function GapView({board,change,busy}){
         <select aria-label="Reason" value={reason} onChange={e=>setReason(e.target.value)}><option value="">All reasons</option>{[...new Set(gaps.map(g=>g.reason))].map(v=><option key={v}>{v}</option>)}</select>
       </div>
       {message && <p role="status">{message}</p>}
-      {visible.map(g=><GapDecision key={g.id} gap={g} change={save} busy={busy}/>)}
+      {visible.map(g=><GapDecision key={g.id} gap={g} change={save} busy={busy}
+        pending={pending.find(p=>p.operation==='decide_gap' && p.args.gapId===g.id)}/>)}
       {!visible.length && <p>No matching open gaps.</p>}
       <details><summary>Penalty settings · percentage points</summary>
         <form key={JSON.stringify(board.gapWeights)} className="actions" onSubmit={e=>{
@@ -109,7 +137,9 @@ export function GapView({board,change,busy}){
           <button disabled={busy}>Save weights</button>
         </form><p>Low must be less than medium, and medium less than high. Open gaps cap estimates at 99%.</p>
       </details>
-      {imports.length>0 && <details><summary>Import GAP: notes · medium importance</summary>{imports.map(({job,n})=><p key={`${job}-${n.id}`}>#{job} · {n.text} <button disabled={busy} onClick={()=>save({action:'import',id:job,sourceNote:String(n.id)})}>Import</button></p>)}</details>}
+      {imports.length>0 && <details><summary>Import GAP: notes · medium importance</summary>{imports.map(({job,n,request})=><p key={`${job}-${n.id}`}>#{job} · {n.text}{' '}
+        {request && <span className="waiting">Importing now will reject pending request #{request.id}. </span>}
+        <button disabled={busy} onClick={()=>save({action:'import',id:job,sourceNote:String(n.id)})}>Import</button></p>)}</details>}
     </dialog>
   </>
 }

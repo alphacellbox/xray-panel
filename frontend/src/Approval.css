@@ -20,7 +20,7 @@
 .pending[open] .approval-toggle span {transform:rotate(180deg)}
 .approval-body {border-top:1px solid #394862; margin-top:12px; padding:12px 12px 0 0}
 .approval-body .approval-head {margin-bottom:10px}
-@media(max-width:640px) {
+@container panel (max-width:640px) {
   .approval-head strong, .approval-impact {flex-basis:100%}
   .approval-head, .approval-line {gap:6px 8px}
 }

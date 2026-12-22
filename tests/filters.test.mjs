@@ -36,3 +36,11 @@ test('Backlog is independent from the workflow, Ideas and Archived',()=>{
     assert.deepEqual(toggleFilter(['backlog'],key),[key])
   }
 })
+
+test('Overview is separate from projects, combined filters and other views',()=>{
+  for(const active of [['idea'],['archived'],['backlog'],['blocker','finished']]){
+    assert.deepEqual(toggleFilter(active,'overview'),['overview'])
+    assert.deepEqual(toggleFilter(['overview'],active[0]),[active[0]])
+  }
+  assert.deepEqual(toggleFilter(['overview'],'overview'),[])
+})

@@ -10,6 +10,13 @@ const projectLabel = p => `${p.projectName} (#${p.projectId})`
 
 function Snapshot({ data }) {
   if (!data) return null
+  if (data.model && (data.gapId || data.sourceNote)) return <>
+    <p><b>Reported model</b>{data.model}</p>
+    <p><b>{data.gapId ? `Gap #${data.gapId} · ${data.importance}` : `Note #${data.sourceNote} · medium importance`}</b>{data.text}</p>
+    {data.gapEvidence && <p><b>Original evidence</b>{data.gapEvidence}</p>}
+    <p><b>Reason</b>{data.reason}</p>
+    <p><b>Supporting evidence</b>{data.evidence}</p>
+  </>
   return <>
     {data.projectName && <p>{projectLabel(data)}{data.archived && ' · Archived'}</p>}
     {data.name && <strong>{data.name}</strong>}
@@ -83,7 +90,8 @@ export default function Activity({ board, refresh, saving, announce, onApproved 
       if(source && result && proposal.projectId===board.projectId) onApproved(result,source,proposal.operation,proposal.args.status)
       if(path.includes('/undo')) announce([{title:'Change undone',detail:'Previous state restored',tone:'info'}])
       const decision=path.endsWith('reject')?'Rejected':'Approved'
-      setMessage(proposal ? `${decision} request #${proposal.id} · ${projectLabel(proposal)}` : 'Change saved to history.')
+      const linked=result?.linkedJobId ? ` · Created Planned job #${result.linkedJobId}` : ''
+      setMessage(proposal ? `${decision} request #${proposal.id} · ${projectLabel(proposal)}${linked}` : 'Change saved to history.')
     } catch (e) {
       if (!mounted.current)return
       setError(e.status === 409 ? (proposal ? 'That request is outdated. Reject it and ask for a fresh proposal.' : 'This change is outdated. Review the refreshed history.') :
@@ -104,7 +112,7 @@ export default function Activity({ board, refresh, saving, announce, onApproved 
       const label=projectLabel(p)
       return <Approval key={p.id} proposal={p} label={label} time={time(p.createdAt)}>
       <Snapshot data={p.args}/>
-      {p.operation==='edit_job' && p.authorized!==false && <p className="waiting">Saving this change revokes existing execution approval.</p>}
+      {p.operation==='edit_job' && p.authorized && !p.keepsExecution && <p className="waiting">Saving this change revokes existing execution approval.</p>}
       {uncovered.length>0 && <p role="status" className="waiting">
         Done unavailable. Resolve or add a Partial or Successful workaround for {uncovered.map(id=>'B-'+String(id).padStart(2,'0')).join(', ')}.
       </p>}
