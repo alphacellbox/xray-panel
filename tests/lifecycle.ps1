@@ -22,4 +22,11 @@ Assert-PanelCase (!(Test-PanelReady $root 8090)) 'Unrelated HTTP server'
 Assert-PanelCase (!(Test-PanelReady $root 5173)) 'Unrelated site'
 function Invoke-WebRequest { [pscustomobject]@{StatusCode=200;Headers=@{'X-XRay-Panel'='dashboard'};Content='<div id="root"></div>'} }
 Assert-PanelCase (Test-PanelReady $root 5173) 'Production dashboard readiness'
-Write-Output '13 launcher checks passed'
+$now=[datetime]::UtcNow
+$config=[pscustomobject]@{LastWriteTimeUtc=$now.AddMinutes(-1)}
+Assert-PanelCase (Test-PanelWifiRestart $config $now $false) 'Retry missing Wi-Fi listener'
+Assert-PanelCase (!(Test-PanelWifiRestart $config $now $true)) 'Reuse healthy Wi-Fi listener'
+Assert-PanelCase (Test-PanelWifiRestart $config $now.AddMinutes(-2) $true) 'Reload newer Wi-Fi settings'
+Assert-PanelCase (Test-PanelWifiRestart $null $now $true) 'Stop sharing when configuration removed'
+Assert-PanelCase (!(Test-PanelWifiRestart $null $now $false)) 'Keep laptop-only mode'
+Write-Output '18 launcher checks passed'

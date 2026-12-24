@@ -38,6 +38,12 @@ function Get-PanelListener {
     return $proc
 }
 
+function Test-PanelWifiRestart {
+    param($Config,[datetime]$Started,[bool]$Sharing)
+    if (!$Config) { return $Sharing }
+    return (!$Sharing -or $Config.LastWriteTimeUtc -gt $Started.ToUniversalTime())
+}
+
 function Test-PanelReady {
     param([string]$Root,[int]$Port)
     $process = Get-PanelListener $Root $Port

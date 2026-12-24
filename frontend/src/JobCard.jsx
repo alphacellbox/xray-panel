@@ -149,10 +149,22 @@ export function JobControls({job,action,busy,openMove}) {
   </div>
 }
 
+export function JobIdeas({job}) {
+  const ideas=(job.notes ?? []).filter(note=>note.kind==='task_idea')
+  return <section aria-label="Ideas" className="job-ideas">
+    <h4 className="job-card__note-kind job-card__note-kind--idea">Ideas · {ideas.length}</h4>
+    {ideas.length ? <ul className="job-card__notes">{ideas.map(idea=><li key={idea.id}>
+      <div className="job-card__note-head"><span className="job-card__note-kind job-card__note-kind--idea">#{idea.id}</span>
+        {idea.createdAt && <time>{dateText(idea.createdAt)}</time>}</div>
+      <p>{idea.text}</p>
+    </li>)}</ul> : <p className="job-card__empty">No ideas yet.</p>}
+  </section>
+}
+
 function groupNotes(notes=[]) {
   const blockers=notes.filter(n=>n.kind==='blocker')
   const attempts=notes.filter(n=>n.kind==='workaround')
-  const other=notes.filter(n=>n.kind!=='blocker' && !(['workaround','discovery'].includes(n.kind) && blockers.some(b=>b.id===n.blockerId)))
+  const other=notes.filter(n=>n.kind!=='task_idea' && n.kind!=='blocker' && !(['workaround','discovery'].includes(n.kind) && blockers.some(b=>b.id===n.blockerId)))
   return {blockers,attempts,other}
 }
 
@@ -193,6 +205,7 @@ export default function JobCard({ job, editor, action, busy, onDragStart, onDrag
     (editor.draft.base !== job.activity.planRevision && editor.draft.text !== job.plan)
   const notes = Array.isArray(job.notes) ? job.notes : [];
   const {blockers,attempts,other}=groupNotes(notes)
+  const ideaCount=notes.filter(n=>n.kind==='task_idea').length
   const resolved=blockers.filter(n=>n.resolvedAt).length
   const updated = job.updatedAt;
 
@@ -213,6 +226,7 @@ export default function JobCard({ job, editor, action, busy, onDragStart, onDrag
         {!!resolved && <span className="job-card__badge resolved">{resolved} resolved</span>}
         {!!attempts.length && <span className="job-card__badge partial">{attempts.length} workaround{attempts.length===1?'':'s'}</span>}
         {[...new Set(other.map(n=>n.kind))].map(kind=><span className={'job-card__badge job-card__note-kind--'+kind} key={kind}>{noteLabels[kind]}</span>)}
+        {!!ideaCount && <span className="job-card__badge job-card__note-kind--idea">Ideas · {ideaCount}</span>}
         {updated && <span className="job-card__date">Updated {dateText(updated)}</span>}
       </div>
       <ParkJob job={job} busy={busy} action={action}/>
@@ -223,6 +237,7 @@ export default function JobCard({ job, editor, action, busy, onDragStart, onDrag
       {expanded && <section className="job-card__details" aria-label="Plan details">
         {showSavedPlan && job.plan && <p className="job-card__detail-text">{job.plan}</p>}
         {job.activity && <ActivityDetails job={job} action={action} busy={busy} editor={editor}/>}
+        <JobIdeas job={job}/>
         <JobNotes job={job} action={action} busy={busy} editor={editor}/>
         {canArchive && <JobControls job={job} busy={busy} action={action} openMove={openMove}/>}
       </section>}

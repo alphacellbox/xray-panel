@@ -5,9 +5,11 @@ import { networkInterfaces } from 'node:os'
 // The dashboard is the only browser origin. Spring and its MCP endpoint stay
 // on loopback. Never pass through cookies, forwarding headers or arbitrary URLs.
 function validOrigin(req) {
-  const { localAddress, localPort } = req.socket
+  const { localPort } = req.socket
+  // Dual-stack sockets report IPv4 clients using IPv4-mapped addresses.
+  const localAddress = req.socket.localAddress.replace(/^::ffff:(?=\d+\.)/, '')
   const host = req.headers.host
-  const address = localAddress === '::1' ? '[::1]' : localAddress
+  const address = localAddress.includes(':') ? `[${localAddress}]` : localAddress
   const local = localAddress === '::1' || localAddress === '127.0.0.1'
   if (host !== `${address}:${localPort}` && !(local && host === `localhost:${localPort}`)) return false
   return req.headers.origin === `http://${host}` || (!req.headers.origin && req.method !== 'POST')

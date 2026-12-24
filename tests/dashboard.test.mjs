@@ -6,6 +6,17 @@ import { dashboard, listen, wifiNetwork } from '../frontend/dashboard.mjs'
 const loopback = '127.0.0.1'
 const files = new Map([['/index.html', '<div id="root"></div>'], ['/assets/app.js', '/* built */']])
 
+test('dual-stack dashboard accepts mapped IPv4 and IPv6 literals with matching hosts only', async t => {
+  const server = await listen(dashboard(files), '::', 0)
+  t.after(() => server.close())
+  const {port} = server.address()
+  for (const host of ['127.0.0.1', '[::1]', 'localhost']) {
+    const response = await fetch(`http://${host}:${port}/`)
+    assert.equal(response.status, 200)
+    await response.text()
+  }
+})
+
 async function fixture(t) {
   const requests = []
   const backend = await listen(async (req, res) => {

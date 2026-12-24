@@ -866,7 +866,8 @@ public class PanelService {
             }
             case "add_job_note","add_blocker","add_workaround" -> {
                 String kind=op.equals("add_job_note")?text(args,"kind"):op.substring(4);
-                require(Set.of("discovery","blocker","workaround").contains(kind),"Invalid note kind");
+                // Legacy "idea" notes are migrated to project-wide ideas by IdeaMigration.
+                require(Set.of("discovery","blocker","workaround","task_idea").contains(kind),"Invalid note kind");
                 a.put("kind",kind).put("text",text(args,"text"));
                 if(kind.equals("workaround")) {
                     String ref=text(args,"blockerId");

@@ -155,6 +155,31 @@ class PanelTest {
         assertEquals("long plan ".repeat(400),activity(rows.at("/0/id").asLong()).path("plan").asText());
     }
 
+    @Test void taskIdeasStayWithTheirCard() throws Exception {
+        long job=activeFixture();
+        apply("set_job_progress",Map.of("id",job,"percent",40,"counted","2 of 5","reason","fixture"));
+        var before=call("list_jobs",Map.of("compact",true)).get(0);
+        for(String text:List.of("First idea","Second idea"))
+            apply("add_job_note",Map.of("id",job,"kind","task_idea","text",text));
+        var after=call("list_jobs",Map.of("compact",true)).get(0);
+        assertEquals(before.path("progress"),after.path("progress"));
+        assertEquals("inprogress",after.path("status").asText());
+        assertEquals("Original scope",activity(job).path("plan").asText());
+        apply("update_job_status",Map.of("id",job,"status","paused"));
+        long second=panel.switchTo(1L,null,"Second"),peer=create();
+        apply("add_job_note",Map.of("id",peer,"kind","task_idea","text","Separate"));
+        rawCall("add_job_note",Map.of("projectId",second,"id",job,"kind","task_idea","text","Wrong"),true);
+        var first=call("list_jobs",Map.of("projectId",1)).at("/0/notes");
+        assertEquals(2,first.size());
+        assertEquals("task_idea",first.at("/0/kind").asText());
+        assertEquals("First idea",first.at("/0/text").asText());
+        assertEquals("Second idea",first.at("/1/text").asText());
+        var other=call("list_jobs",Map.of("projectId",second)).at("/0/notes");
+        assertEquals(1,other.size());
+        assertEquals("Separate",other.at("/0/text").asText());
+        for(long project:List.of(1L,second))assertTrue(call("list_ideas",Map.of("projectId",project)).isEmpty());
+    }
+
     @Test void backgroundProjectsUseOwnPermissionsAndReports() throws Exception {
         assertTrue(rawCall("list_jobs",Map.of(),true).asText().contains("projectId"));
         assertTrue(rawCall("create_job",Map.of("title","Oops","plan","Test"),true).asText().contains("projectId"));
@@ -949,9 +974,12 @@ class PanelTest {
     @org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable(named="PANEL_BROWSER_TEST",matches="1")
     void syntheticOverviewBrowser(@org.springframework.boot.test.web.server.LocalServerPort int port) throws Exception {
         long first=activeFixture(),later=create();
+        for(String text:List.of("Compare layouts","Review contrast"))
+            apply("add_job_note",Map.of("id",first,"kind","task_idea","text",text));
         long blocked=apply("create_job",Map.of("title","Check input","plan","Wait for review","status","inprogress"));
         apply("add_blocker",Map.of("id",blocked,"text","Waiting for review"));
         long second=panel.switchTo(1L,null,"Mobile"),peer=detailedOverviewJob();
+        apply("add_job_note",Map.of("id",peer,"kind","task_idea","text","Try a smaller layout"));
         for(int i=0;i<31;i++)assertEquals("approved",call(JobActivity.REPORT,report(peer)
             .put("step","Source batch "+i).put("kind","milestone").put("completed","Reviewed batch "+i)
             .put("evidence","Source evidence "+i)).path("status").asText());

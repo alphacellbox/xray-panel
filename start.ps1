@@ -4,6 +4,17 @@ $root=$PSScriptRoot
 . (Join-Path $root 'panel-process.ps1')
 $backend=Get-PanelListener $root 8090
 $frontend=Get-PanelListener $root 5173
+$wifiPath=Join-Path $root 'wifi.local'
+if ($frontend -and !$RestartDashboard) {
+    $config=Get-Item -LiteralPath $wifiPath -ErrorAction SilentlyContinue
+    $lan=@(Get-NetTCPConnection -State Listen -LocalPort 5173 -OwningProcess $frontend.Id |
+        Where-Object {$_.LocalAddress -notin '127.0.0.1','::1'})
+    if (Test-PanelWifiRestart $config $frontend.StartTime ($lan.Count -gt 0)) {
+        Write-Host 'Refreshing dashboard Wi-Fi settings.'
+        Stop-PanelListener $root 5173
+        $frontend=$null
+    }
+}
 if ($RestartDashboard) {
     if (!(Test-PanelReady $root 8090)) { throw 'Backend is not ready. Use start.cmd to start the whole panel.' }
     Stop-PanelListener $root 5173
@@ -60,8 +71,21 @@ for ($i=0; $i -lt 40; $i++) {
         Write-Host 'Ready at http://localhost:5173 (MCP http://127.0.0.1:8090/mcp)'
         $addresses=@(Get-NetTCPConnection -State Listen -LocalPort 5173 -OwningProcess $frontend.Id |
             Where-Object {$_.LocalAddress -notin '127.0.0.1','::1'} | Select-Object -ExpandProperty LocalAddress)
-        foreach ($address in $addresses) { Write-Host "Phone: http://${address}:5173/ (no login; anyone who connects has owner access)" }
-        if (!$addresses.Count -and (Test-Path (Join-Path $root 'wifi.local'))) { Write-Warning 'Wi-Fi is unavailable. Check the network and frontend.err.log.' }
+        if ($addresses -contains '::' -or $addresses -contains '0.0.0.0') {
+            Write-Warning 'All interfaces enabled. No login: anyone who connects has owner access.'
+            $addresses=@(Get-NetIPAddress -AddressFamily IPv4 -AddressState Preferred |
+                Where-Object {$_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*'} |
+                Sort-Object @{Expression={$_.InterfaceAlias -ne 'Wi-Fi'}},InterfaceAlias |
+                ForEach-Object { Write-Host "$($_.InterfaceAlias): http://$($_.IPAddress):5173/"; $_.IPAddress })
+        } else {
+            foreach ($address in $addresses) { Write-Host "Phone: http://${address}:5173/ (no login; anyone who connects has owner access)" }
+        }
+        if (!$addresses.Count) {
+            if (Test-Path $wifiPath) { Write-Warning 'Laptop only. Check the Wi-Fi adapter and subnet in wifi.local and frontend.err.log.' }
+            else { Write-Host 'Laptop only. See README.md for trusted Wi-Fi setup.' }
+        } else {
+            Write-Host 'Use a reachable address. If the phone times out, check VPN local network access and Wi-Fi client isolation.'
+        }
         if (!$env:PANEL_NO_BROWSER -and !$RestartDashboard) { Start-Process 'http://localhost:5173' }
         return
     }

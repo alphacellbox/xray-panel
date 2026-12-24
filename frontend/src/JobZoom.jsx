@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef } from 'react'
 import { statusLabel } from './status'
-import { JobArticle, JobControls, JobNotes, ParkJob, OverviewControls } from './JobCard'
+import { JobArticle, JobControls, JobIdeas, JobNotes, ParkJob, OverviewControls } from './JobCard'
 import { ActivitySummary, ActivityDetails, PlanEditor } from './JobActivity'
 import { Progress } from './Gaps'
 import './JobZoom.css'
@@ -52,6 +52,7 @@ export default function JobZoom({job,editor,action,busy,now,canArchive,openMove,
             {job.activity && !job.archived && <div className="work-details"><PlanEditor {...fields}/></div>}
             {job.archived && editor.draft && <span className="work-warning">Unsaved draft · restore to edit</span>}
           </section>
+          <JobIdeas job={job}/>
           <section aria-label="Notes and blockers">
             <h3>Notes &amp; blockers</h3>
             <JobNotes {...fields}/>

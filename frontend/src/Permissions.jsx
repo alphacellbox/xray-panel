@@ -4,7 +4,7 @@ const labels={
   report_job_activity:'Automatically report tool categories',
   add_gap:'Record gaps',set_job_progress:'Set progress estimates',
   create_job:'Create jobs',edit_job:'Edit job text',update_job_status:'Change job status',delete_job:'Delete jobs',
-  add_job_note:'Add general notes',add_blocker:'Add blockers',add_workaround:'Add workarounds',
+  add_job_note:'Add general notes and task ideas',add_blocker:'Add blockers',add_workaround:'Add workarounds',
   update_workaround:'Edit outcomes',resolve_blocker:'Resolve blockers',
   add_idea:'Add ideas',archive_idea:'Archive ideas',restore_idea:'Restore ideas',delete_idea:'Delete ideas',create_project:'Create projects'
 }

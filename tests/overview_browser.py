@@ -39,6 +39,7 @@ def check_zoom(page,card,snapshot):
             expect(dialog.locator('.work-plans')).to_contain_text('Original scope')
             expect(dialog.locator('.work-events')).to_contain_text('Source evidence 30')
             expect(dialog.locator('.job-card__detail-text')).to_contain_text('End of plan')
+            expect(dialog.locator('.job-ideas li')).to_contain_text('Try a smaller layout')
             expect(dialog.locator('.job-progress [data-gap]')).to_have_count(2)
             for needle in ('Missing rows','archive.csv','Later review','4 of 5 rows','Estimate history'):
                 expect(dialog.locator('.job-progress')).to_contain_text(needle)
@@ -208,6 +209,8 @@ def check_overview(page,mcp):
         item.locator('.work-plans summary').click()
         item.locator('.work-events summary').click()
         expect(item.locator('.work-events')).to_contain_text('Source evidence 30')
+        expect(item.locator('.job-ideas li')).to_contain_text('Try a smaller layout')
+        expect(item.get_by_text('Try a smaller layout',exact=True)).to_have_count(1)
         expect(item.locator('[data-gap]')).to_have_count(2)
     for selector in ('.job-card__heading','.work-summary','.job-progress','.job-card__meta','.job-card__details'):
         actual=peer.locator(selector).inner_text()
@@ -291,6 +294,12 @@ def check_overview(page,mcp):
     open_source(second)
     send(b)
     expect_cards(a,b,blocked,later)
+    expect(card(b).locator('.job-card__badge').filter(has_text='Ideas · 1')).to_be_visible()
+    for job,ideas in ((a,['Compare layouts','Review contrast']),(b,['Try a smaller layout'])):
+        toggle=card(job).locator('.job-card__expand')
+        toggle.click()
+        expect(card(job).locator('.job-ideas li p')).to_have_text(ideas)
+        toggle.click()
     open_source(third)
     send(manual)
     expect_cards(a,b,blocked,later,manual)

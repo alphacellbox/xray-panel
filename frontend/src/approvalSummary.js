@@ -36,7 +36,7 @@ export function describeApproval(p) {
   const update = 'Work permissions stay the same.'
   const revoked = 'Revokes approval to work on this job.'
   const result = (type,action,change,impact,extra) => ({types:extra ? [type,extra] : [type],action,change,impact})
-  const note = a.kind || op.slice(4)
+  const note = a.kind === 'task_idea' ? 'task idea' : a.kind || op.slice(4)
   switch(op) {
     case 'create_project':
       return result('Create',`Create project “${a.name}”`,'','Adds a project. This tab stays here.')

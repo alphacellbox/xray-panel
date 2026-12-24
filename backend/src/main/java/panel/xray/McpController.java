@@ -198,8 +198,8 @@ public class McpController {
             job+"\"workaroundId\":"+str+",\"outcome\":"+outcome+"}","id","workaroundId","outcome");
         tool(a,"resolve_blocker","Resolve one blocker with an explanation. Resolving the last open blocker returns blocked jobs to inprogress. Use the blocker note ID from list_jobs.",
             job+"\"blockerId\":"+str+",\"resolution\":"+str+"}","id","blockerId","resolution");
-        tool(a,"add_job_note","Record a job note. Workarounds require blockerId and outcome.",
-            job+"\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"discovery\"]},\"text\":"+str+",\"blockerId\":"+str+",\"outcome\":"+outcome+"}","id","kind","text");
+        tool(a,"add_job_note","Use kind task_idea to append an idea to this card (projectId and job id). Read task_idea entries in notes from full list_jobs. Workarounds require blockerId and outcome.",
+            job+"\"kind\":{\"type\":\"string\",\"enum\":[\"blocker\",\"workaround\",\"discovery\",\"task_idea\"]},\"text\":"+str+",\"blockerId\":"+str+",\"outcome\":"+outcome+"}","id","kind","text");
         tool(a,"get_request","Check whether a change was approved, rejected or is still pending. An approved add_gap returns gapId. An approved gap conversion returns the source jobId and the new Planned linkedJobId.",
             "{\"id\":{\"type\":\"integer\"}}","id");
         return r;
