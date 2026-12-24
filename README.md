@@ -1,5 +1,58 @@
 # X-Ray Panel
-<img width="1807" height="946" alt="image" src="https://github.com/user-attachments/assets/a2d95e78-79bf-42ba-8ffd-a578c0b939bd" />
+
+<p align="center">
+  <img src="https://github.com/user-attachments/assets/a2d95e78-79bf-42ba-8ffd-a578c0b939bd" alt="X-Ray Panel dashboard" width="100%">
+</p>
+
+**X-Ray Panel makes AI-assisted work easy to plan, approve, follow, and finish.**
+
+It gives you a clear project board for tasks, blockers, progress, gaps, approvals, and evidence—so assistants can help without making hidden changes.
+
+## See the panel
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/xray-panel-board.svg" alt="X-Ray Panel project board illustration">
+      <p><strong>Project board</strong><br>See Planned, Inprogress, Blocked, and Done work together.</p>
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/xray-panel-approval.svg" alt="X-Ray Panel approval illustration">
+      <p><strong>Review before work starts</strong><br>Check the project, plan, and allowed actions in one approval.</p>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <img src="docs/images/xray-panel-progress.svg" alt="X-Ray Panel progress and evidence illustration" width="72%">
+      <p><strong>Follow progress without guessing</strong><br>See milestones, blockers, evidence, and the next step on the job.</p>
+    </td>
+  </tr>
+</table>
+
+### The easy workflow
+
+```text
+1. Describe the result you want
+2. Review the proposed job
+3. Approve only the work you want
+4. Follow progress and evidence
+5. Resolve blockers and gaps
+6. Mark it Done when it is verified
+```
+
+## Why users choose X-Ray Panel
+
+- **One clear plan** instead of instructions scattered across chat messages
+- **One approval decision** before AI work begins
+- **One place to see progress** instead of asking the assistant for a status update
+- **One record of blockers and gaps** instead of work silently getting lost
+- **One verified result** with the evidence still attached to the job
+
+## Use it in three simple steps
+
+1. **Create a project** for one website, client, feature, or investigation.
+2. **Review and approve** the proposed job in the global approval inbox.
+3. **Watch the work** on the board, open details when needed, and finish it with evidence.
 
 ## Plans and current work
 
